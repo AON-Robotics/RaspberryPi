@@ -20,7 +20,7 @@ struct OtosConfig
     bool debugPackets = false;
 };
 
-// Owns OTOS calibration and its background packet stream. Other sensor
+// Owns OTOS startup and its background packet stream. Other sensor
 // workers can share the same PacketSender.
 class OtosStream
 {
@@ -31,14 +31,20 @@ class OtosStream
     OtosStream(const OtosStream &) = delete;
     OtosStream &operator=(const OtosStream &) = delete;
 
-    bool calibrate();
+    // Setup operations are available while the worker is stopped and joined.
+    bool initialize();
+    bool configure();
+    bool calibrateImu(); // Robot must be stationary.
+    bool resetTracking();
+    bool calibrate(); // Full startup sequence for existing callers.
     bool start();
     void stop();
     bool failed() const { return failed_.load(); }
+    Otos::Health health() const { return health_.load(); }
 
   private:
     void run();
-    bool sendPositionIfHealthy();
+    Otos::Health readPositionPacket(std::string &packet);
 
     Otos sensor_;
     PacketSender &packets_;
@@ -46,7 +52,11 @@ class OtosStream
     std::thread worker_;
     std::atomic<bool> running_{false};
     std::atomic<bool> failed_{false};
+    std::atomic<Otos::Health> health_{Otos::Health::Unknown};
+    bool initialized_ = false;
+    bool configured_ = false;
     bool calibrated_ = false;
+    bool trackingReset_ = false;
 };
 
 } // namespace vexpi

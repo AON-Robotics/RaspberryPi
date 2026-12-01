@@ -10,17 +10,37 @@
 
 namespace vexpi
 {
+namespace
+{
+using Health = Otos::Health;
+constexpr auto kSamplePeriod = std::chrono::milliseconds(20);
+constexpr int kMaxConsecutiveFailures = 50;
+
+const char *healthMessage(Health health)
+{
+    switch (health)
+    {
+    case Health::Unknown: return "health unknown";
+    case Health::Healthy: return "readings recovered";
+    case Health::Warning: return "tilt or optical tracking warning";
+    case Health::Fatal: return "fatal optical tracking or IMU error";
+    case Health::I2cFailure: return "I2C read failed";
+    case Health::InvalidMeasurement: return "measurement invalid";
+    }
+    return "health unknown";
+}
+} // namespace
 
 OtosStream::OtosStream(const std::string &bus, PacketSender &packets, OtosConfig config)
     : sensor_(bus), packets_(packets), config_(std::move(config)) {}
 
 OtosStream::~OtosStream() { stop(); }
 
-bool OtosStream::calibrate()
+bool OtosStream::initialize()
 {
     if (worker_.joinable())
         return false;
-    calibrated_ = false;
+    initialized_ = false;
 
     if (!sensor_.connected())
     {
@@ -32,34 +52,62 @@ bool OtosStream::calibrate()
         std::fprintf(stderr, "OTOS self-test failed\n");
         return false;
     }
+    initialized_ = true;
+    return true;
+}
+
+bool OtosStream::configure()
+{
+    if (worker_.joinable())
+        return false;
 
     Otos::Pose offset;
     offset.x = units::inchesToMeters(config_.offsetXInches);
     offset.y = units::inchesToMeters(config_.offsetYInches);
     offset.h = units::degreesToRadians(config_.offsetDegrees);
-    if (!sensor_.setOffset(offset) || !sensor_.setLinearScalar(config_.linearScalar) ||
-        !sensor_.setAngularScalar(config_.angularScalar))
-    {
+    configured_ = sensor_.setOffset(offset) && sensor_.setLinearScalar(config_.linearScalar) &&
+                  sensor_.setAngularScalar(config_.angularScalar);
+    if (!configured_)
         std::fprintf(stderr, "OTOS configuration failed\n");
-        return false;
-    }
+    return configured_;
+}
 
-    std::fprintf(stderr, "Keep robot still: calibrating OTOS IMU\n");
-    if (!sensor_.calibrateImu() || !sensor_.resetTracking())
-    {
-        std::fprintf(stderr, "OTOS calibration/reset failed\n");
+bool OtosStream::calibrateImu()
+{
+    if (worker_.joinable())
         return false;
-    }
-    calibrated_ = true;
-    return true;
+
+    trackingReset_ = false;
+    std::fprintf(stderr, "Keep robot still: calibrating OTOS IMU\n");
+    calibrated_ = sensor_.calibrateImu();
+    if (!calibrated_)
+        std::fprintf(stderr, "OTOS IMU calibration failed\n");
+    return calibrated_;
+}
+
+bool OtosStream::resetTracking()
+{
+    if (worker_.joinable())
+        return false;
+
+    trackingReset_ = sensor_.resetTracking();
+    if (!trackingReset_)
+        std::fprintf(stderr, "OTOS tracking reset failed\n");
+    return trackingReset_;
+}
+
+bool OtosStream::calibrate()
+{
+    return initialize() && configure() && calibrateImu() && resetTracking();
 }
 
 bool OtosStream::start()
 {
-    if (!calibrated_ || worker_.joinable())
+    if (!initialized_ || !configured_ || !calibrated_ || !trackingReset_ || worker_.joinable())
         return false;
 
     failed_ = false;
+    health_ = Health::Unknown;
     running_ = true;
     worker_ = std::thread([this]
     {
@@ -92,17 +140,38 @@ void OtosStream::stop()
 void OtosStream::run()
 {
     auto nextTick = std::chrono::steady_clock::now();
-    bool sensorHealthy = true;
+    int consecutiveFailures = 0;
     while (running_.load())
     {
-        const bool healthy = sendPositionIfHealthy();
-        if (healthy != sensorHealthy)
+        std::string packet;
+        const Health health = readPositionPacket(packet);
+        const Health previous = health_.exchange(health);
+        if (health != previous && !(previous == Health::Unknown && health == Health::Healthy))
+            std::fprintf(stderr, "OTOS %s\n", healthMessage(health));
+
+        // Tilt and optical warnings can clear on their own. Suppress packets
+        // while they are active and only latch persistent sensor/read errors.
+        if (health == Health::Healthy || health == Health::Warning)
+            consecutiveFailures = 0;
+        else if (++consecutiveFailures >= kMaxConsecutiveFailures)
         {
-            std::fprintf(stderr, "%s\n", healthy ? "OTOS readings recovered"
-                                                 : "OTOS reading unavailable or warning active");
-            sensorHealthy = healthy;
+            std::fprintf(stderr, "OTOS persistent failure: %s\n", healthMessage(health));
+            failed_ = true;
+            return;
         }
-        nextTick += std::chrono::milliseconds(20);
+
+        if (health == Health::Healthy)
+        {
+            const bool sent = packets_.send(packet);
+            if (config_.debugPackets)
+            {
+                std::fputs(sent ? "SENT " : "UNSENT ", stdout);
+                std::fputs(packet.c_str(), stdout);
+                std::fflush(stdout);
+            }
+        }
+
+        nextTick += kSamplePeriod;
         const auto now = std::chrono::steady_clock::now();
         if (nextTick < now)
             nextTick = now;
@@ -110,26 +179,14 @@ void OtosStream::run()
     }
 }
 
-bool OtosStream::sendPositionIfHealthy()
+Otos::Health OtosStream::readPositionPacket(std::string &packet)
 {
-    Otos::Status status;
     Otos::Pose pose;
-    if (!sensor_.readStatus(status) || !status.ok() || status.opticalWarning ||
-        status.tiltWarning || !sensor_.readPosition(pose))
-        return false; // The brain must treat its last pose as stale when packets stop.
-
-    const std::string packet = packet::otosPose(pose);
-    if (packet.empty())
-        return false;
-
-    const bool sent = packets_.send(packet);
-    if (config_.debugPackets)
-    {
-        std::fputs(sent ? "SENT " : "UNSENT ", stdout);
-        std::fputs(packet.c_str(), stdout);
-        std::fflush(stdout);
-    }
-    return true;
+    const Health health = sensor_.samplePosition(pose);
+    if (health != Health::Healthy)
+        return health;
+    packet = packet::otosPose(pose);
+    return packet.empty() ? Health::InvalidMeasurement : Health::Healthy;
 }
 
 } // namespace vexpi

@@ -23,9 +23,15 @@ Ctrl-C exits the log viewer without stopping the program.
 
 Keep the robot flat and still whenever the runtime starts: OTOS calibrates at
 startup. Look for `OTOS stream started`, then `V5 User Port connected` when the
-V5 is available. OTOS startup retries every two seconds; V5 connection retries
-occur when healthy OTOS readings are available. A process crash restarts the
-runtime after five seconds.
+V5 is available. OTOS detection and configuration retry every two seconds before
+calibration. The runtime pauses pose transmission during tilt or optical tracking
+warnings and resumes when healthy readings return. After 50 consecutive fatal
+sensor errors, I²C failures, or invalid measurements (about one second at 50 Hz),
+the OTOS worker stops and the service stays running. If calibration or tracking
+reset fails at startup, the service also stays running with OTOS stopped. To
+resume in either case, restart the service with the robot flat and still. V5
+connection retries occur when healthy readings are available. A process crash
+restarts the runtime after five seconds.
 
 ## Adding a component to the boot runtime
 
