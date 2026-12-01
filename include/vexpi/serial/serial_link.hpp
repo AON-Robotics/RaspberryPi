@@ -1,6 +1,9 @@
 #pragma once
 
+#include <chrono>
+#include <cstddef>
 #include <string>
+#include <sys/types.h>
 
 namespace vexpi
 {
@@ -34,9 +37,13 @@ class SerialLink
     const std::string &device() const { return device_; }
     const std::string &lastError() const { return lastError_; }
 
+    // Returns bytes read, zero when idle, or -1 on an error or disconnect.
+    ssize_t read(char *buffer, std::size_t capacity);
+
     // Writes the payload verbatim. Returns false on a write error or if the
     // port is closed, so callers can keep running headless without a brain.
-    bool write(const std::string &payload);
+    bool write(const std::string &payload,
+               std::chrono::milliseconds timeout = std::chrono::milliseconds(100));
 
   private:
     bool configure();

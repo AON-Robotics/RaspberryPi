@@ -3,6 +3,7 @@
 #include "vexpi/otos/otos.hpp"
 
 #include <string>
+#include <string_view>
 
 // Builders for the newline-delimited ASCII packets sent to the V5 brain.
 // See README.md for the wire format used by the Pi applications.
@@ -23,5 +24,9 @@ std::string noTarget();
 // "<distance>,<offset>\n" -- the original untagged format, kept for the
 // depth-center demo and any brain program still parsing two bare numbers.
 std::string distanceOffset(int distance, int offset);
+
+// Dispatch a complete V5 command line (without the newline).
+// Returns an empty string for malformed or unsupported commands.
+std::string commandReply(std::string_view line);
 
 } // namespace vexpi::packet

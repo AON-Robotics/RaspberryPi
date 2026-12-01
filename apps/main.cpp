@@ -7,6 +7,7 @@
 #include "vexpi/serial/packet_sender.hpp"
 #include "vexpi/serial/serial_link.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -61,6 +62,15 @@ int main(int argc, char **argv)
     vexpi::PacketSender packets(port);
     vexpi::OtosConfig otosConfig = vexpi::robot::otosConfig();
     otosConfig.debugPackets = debugPackets;
+    std::atomic<bool> commandsRunning{true};
+    std::thread commands([&]
+    {
+        while (commandsRunning)
+        {
+            packets.pollCommands();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
     while (!stopRequested)
     {
         try
@@ -86,6 +96,8 @@ int main(int argc, char **argv)
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
+    commandsRunning = false;
+    commands.join();
     std::fprintf(stderr, "VEX coprocessor stopped\n");
     return 0;
 }

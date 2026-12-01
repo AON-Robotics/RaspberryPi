@@ -22,10 +22,11 @@ A normal `stop` leaves automatic startup enabled for the next reboot.
 Ctrl-C exits the log viewer without stopping the program.
 
 Keep the robot flat and still whenever the runtime starts: OTOS calibrates at
-startup. Look for `OTOS stream started`, then `V5 User Port connected` when the
-V5 is available. OTOS startup retries every two seconds; V5 connection retries
-occur when healthy OTOS readings are available. A process crash restarts the
-runtime after five seconds.
+startup. Look for `OTOS stream started` when the sensor is ready and
+`V5 User Port connected` when the Brain is available. OTOS startup retries every
+two seconds. The serial worker retries the V5 connection once per second and
+handles commands independently of OTOS. A process crash restarts the runtime
+after five seconds.
 
 ## Adding a component to the boot runtime
 
@@ -43,9 +44,8 @@ the existing OTOS worker:
    `stop()`. Give each simultaneous component its own worker; calling a blocking
    sensor loop directly in `main()` prevents later components from starting.
 4. Keep independent workers outside the OTOS initialization/retry loop so a
-   missing OTOS does not delay them or repeatedly create them. The current
-   `main()` manages only OTOS, so extend its lifecycle management when adding
-   another worker.
+   missing OTOS does not delay them or repeatedly create them. The V5 command
+   worker in `main()` follows this pattern.
 5. Pass the existing `packets` (`PacketSender`) to any worker sending V5 packets.
    It serializes writes between threads. Add new packet formats in `protocol/`
    and update the V5 receiver to understand them.

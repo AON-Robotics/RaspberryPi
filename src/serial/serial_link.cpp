@@ -2,9 +2,9 @@
 
 #include <cerrno>
 #include <chrono>
-#include <poll.h>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <termios.h>
 #include <unistd.h>
 #include <utility>
@@ -73,36 +73,66 @@ bool SerialLink::configure()
     if (::tcgetattr(fd_, &tty) != 0)
         return false;
 
-    ::cfsetospeed(&tty, B115200);
-    ::cfsetispeed(&tty, B115200);
+    if (::cfsetospeed(&tty, B115200) != 0 || ::cfsetispeed(&tty, B115200) != 0)
+        return false;
 
-    tty.c_cflag = (tty.c_cflag & ~CSIZE) | CS8;
-    tty.c_iflag &= ~IGNBRK;
+    tty.c_iflag = 0;
     tty.c_lflag = 0;
     tty.c_oflag = 0;
-
-    tty.c_cc[VMIN] = 0;
-    tty.c_cc[VTIME] = 1;
-
-    tty.c_iflag &= ~(IXON | IXOFF | IXANY);
-    tty.c_cflag |= (CLOCAL | CREAD);
-    tty.c_cflag &= ~(PARENB | PARODD);
-    tty.c_cflag &= ~CSTOPB;
-    tty.c_cflag &= ~CRTSCTS;
+    tty.c_cflag &= ~(CSIZE | PARENB | PARODD | CSTOPB | CRTSCTS);
+    tty.c_cflag |= CS8 | CLOCAL | CREAD;
+    tty.c_cc[VMIN] = 1;
+    tty.c_cc[VTIME] = 0;
 
     return ::tcsetattr(fd_, TCSANOW, &tty) == 0;
 }
 
-bool SerialLink::write(const std::string &payload)
+ssize_t SerialLink::read(char *buffer, std::size_t capacity)
+{
+    if (fd_ < 0)
+    {
+        lastError_ = "serial port is closed";
+        return -1;
+    }
+
+    pollfd pending{fd_, POLLIN, 0};
+    const int ready = ::poll(&pending, 1, 0);
+    if (ready < 0 && errno != EINTR)
+    {
+        lastError_ = std::string("serial poll failed: ") + std::strerror(errno);
+        return -1;
+    }
+    if (ready <= 0)
+        return 0;
+    if (pending.revents & (POLLERR | POLLHUP | POLLNVAL))
+    {
+        lastError_ = "serial device disconnected";
+        return -1;
+    }
+    if (!(pending.revents & POLLIN) || capacity == 0)
+        return 0;
+
+    const ssize_t count = ::read(fd_, buffer, capacity);
+    if (count > 0)
+        return count;
+    if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+        return 0;
+    lastError_ = count == 0 ? "serial device disconnected"
+                            : std::string("serial read failed: ") + std::strerror(errno);
+    return -1;
+}
+
+bool SerialLink::write(const std::string &payload, std::chrono::milliseconds timeout)
 {
     if (fd_ < 0)
         return false;
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
     size_t sent = 0;
     while (sent < payload.size())
     {
-        if (std::chrono::steady_clock::now() >= deadline)
+        const auto remaining = deadline - std::chrono::steady_clock::now();
+        if (remaining <= std::chrono::steady_clock::duration::zero())
         {
             lastError_ = "serial write timed out";
             return false;
@@ -113,7 +143,8 @@ bool SerialLink::write(const std::string &payload)
         if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
         {
             pollfd pending{fd_, POLLOUT, 0};
-            const int ready = ::poll(&pending, 1, 10);
+            const auto wait = std::chrono::ceil<std::chrono::milliseconds>(remaining);
+            const int ready = ::poll(&pending, 1, static_cast<int>(wait.count()));
             if (ready < 0 && errno != EINTR)
             {
                 lastError_ = std::string("serial poll failed: ") + std::strerror(errno);
