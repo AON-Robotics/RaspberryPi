@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo=/home/aonpi/RaspberryPi5VEX
+repo=/home/aonpi/RaspberryPi
 script_repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 if [[ "$script_repo" != "$repo" ]]; then
     echo "Install from $repo; the service uses that fixed checkout path." >&2

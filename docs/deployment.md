@@ -1,7 +1,7 @@
 # Running and updating the team's Pi
 
 The Pi already has its dependencies, hardware access, and boot service set up.
-Use the existing checkout at `/home/aonpi/RaspberryPi5VEX`.
+Use the existing checkout at `/home/aonpi/RaspberryPi`.
 `vexp.service` runs `build/vexpi` as `aonpi` automatically at boot.
 
 ## On, off, and logs
@@ -72,7 +72,7 @@ component into `vexpi` using the steps above. The service continues to launch
 Stop the running program before rebuilding:
 
 ```bash
-cd /home/aonpi/RaspberryPi5VEX
+cd /home/aonpi/RaspberryPi
 sudo systemctl stop vexp.service
 cmake -S . -B build && cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure && sudo systemctl start vexp.service
 ```
@@ -95,7 +95,7 @@ from the checkout root; it also restarts the runtime.
 Stop the service first so only one program uses the sensor and V5 port:
 
 ```bash
-cd /home/aonpi/RaspberryPi5VEX
+cd /home/aonpi/RaspberryPi
 sudo systemctl stop vexp.service
 ./build/vexpi --debug
 ```
