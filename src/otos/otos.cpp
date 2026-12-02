@@ -123,6 +123,14 @@ bool Otos::readStatus(Status &out)
     return true;
 }
 
+Otos::Health Otos::checkTrackingReference()
+{
+    uint8_t selfTest = 0;
+    if (!readRegs(kRegSelfTest, &selfTest, 1))
+        return Health::I2cFailure;
+    return (selfTest & 0x0F) == 0x04 ? Health::Healthy : Health::TrackingReferenceLost;
+}
+
 Otos::Status Otos::decodeStatus(uint8_t raw)
 {
     return {(raw & 0x01) != 0, (raw & 0x02) != 0, (raw & 0x40) != 0, (raw & 0x80) != 0};
@@ -186,20 +194,18 @@ Otos::Pose Otos::decodePose(const uint8_t *raw, float xyScale, float hScale)
 
 Otos::Health Otos::samplePose(uint8_t reg, float xyScale, float hScale, Pose &out)
 {
-    // Read status and the requested measurement in the same register burst.
-    constexpr size_t poseBytes = 6;
-    uint8_t raw[kRegVelXL - kRegStatus + poseBytes] = {};
-    const size_t poseOffset = reg - kRegStatus;
-    if (!readRegs(kRegStatus, raw, poseOffset + poseBytes))
+    Status status;
+    if (!readStatus(status))
         return Health::I2cFailure;
-
-    const Status status = decodeStatus(raw[0]);
     if (!status.ok())
         return Health::Fatal;
     if (status.tiltWarning || status.opticalWarning)
         return Health::Warning;
 
-    const Pose pose = decodePose(raw + poseOffset, xyScale, hScale);
+    uint8_t raw[6] = {};
+    if (!readRegs(reg, raw, sizeof(raw)))
+        return Health::I2cFailure;
+    const Pose pose = decodePose(raw, xyScale, hScale);
     if (!std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.h))
         return Health::InvalidMeasurement;
     out = pose;

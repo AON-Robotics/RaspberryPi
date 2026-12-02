@@ -62,6 +62,7 @@ int main(int argc, char **argv)
     vexpi::OtosConfig otosConfig = vexpi::robot::otosConfig();
     otosConfig.debugPackets = debugPackets;
     bool calibrationAttempted = false;
+    bool streamStarted = false;
     while (!stopRequested && !calibrationAttempted)
     {
         try
@@ -74,6 +75,7 @@ int main(int argc, char **argv)
                 if (otos.calibrateImu() && !stopRequested && otos.resetTracking() &&
                     !stopRequested && otos.start())
                 {
+                    streamStarted = true;
                     std::fprintf(stderr, "OTOS stream started\n");
                     while (!stopRequested && !otos.failed())
                         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -94,8 +96,11 @@ int main(int argc, char **argv)
     }
     if (!stopRequested)
     {
-        // Keep the process alive so systemd does not restart it after an OTOS fault.
-        std::fprintf(stderr, "OTOS stopped; restart manually with the robot flat and still\n");
+        // The worker handles transport retries. A terminal fault needs a new,
+        // deliberate startup, so keep systemd from automatically restarting us.
+        const char *stage = streamStarted ? "stream halted" : "startup failed";
+        std::fprintf(stderr, "OTOS %s; operator intervention required. Restart manually with the robot flat and still\n",
+                     stage);
         while (!stopRequested)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

@@ -69,6 +69,7 @@ class Otos
         Warning,
         Fatal,
         I2cFailure,
+        TrackingReferenceLost,
         InvalidMeasurement
     };
 
@@ -98,6 +99,8 @@ class Otos
     bool setOffset(const Pose &p);
 
     bool readStatus(Status &out); // false on I2C read failure
+    // The firmware 1.0 startup self-test result survives normal tracking but clears on boot.
+    [[nodiscard]] Health checkTrackingReference();
     // Checked reads leave out unchanged unless the measurement is healthy.
     [[nodiscard]] Health samplePosition(Pose &out);
     [[nodiscard]] bool readPosition(Pose &out);

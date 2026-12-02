@@ -14,7 +14,7 @@ namespace
 {
 using Health = Otos::Health;
 constexpr auto kSamplePeriod = std::chrono::milliseconds(20);
-constexpr int kMaxConsecutiveFailures = 50;
+constexpr auto kTransportRetryPeriod = std::chrono::milliseconds(100);
 
 const char *healthMessage(Health health)
 {
@@ -25,6 +25,7 @@ const char *healthMessage(Health health)
     case Health::Warning: return "tilt or optical tracking warning";
     case Health::Fatal: return "fatal optical tracking or IMU error";
     case Health::I2cFailure: return "I2C read failed";
+    case Health::TrackingReferenceLost: return "tracking reference could not be verified";
     case Health::InvalidMeasurement: return "measurement invalid";
     }
     return "health unknown";
@@ -47,6 +48,15 @@ bool OtosStream::initialize()
         std::fprintf(stderr, "OTOS not found\n");
         return false;
     }
+    uint8_t hwMajor, hwMinor, fwMajor, fwMinor;
+    if (!sensor_.version(hwMajor, hwMinor, fwMajor, fwMinor))
+    {
+        std::fprintf(stderr, "OTOS version read failed\n");
+        return false;
+    }
+    // SparkFun firmware 1.0 clears the startup self-test result on boot. Only
+    // use it as evidence of uninterrupted tracking on that verified firmware.
+    canVerifyContinuity_ = fwMajor == 1 && fwMinor == 0;
     if (!sensor_.selfTest())
     {
         std::fprintf(stderr, "OTOS self-test failed\n");
@@ -82,6 +92,8 @@ bool OtosStream::calibrateImu()
     calibrated_ = sensor_.calibrateImu();
     if (!calibrated_)
         std::fprintf(stderr, "OTOS IMU calibration failed\n");
+    else
+        failed_ = false;
     return calibrated_;
 }
 
@@ -103,10 +115,9 @@ bool OtosStream::calibrate()
 
 bool OtosStream::start()
 {
-    if (!initialized_ || !configured_ || !calibrated_ || !trackingReset_ || worker_.joinable())
+    if (worker_.joinable() || failed_ || !initialized_ || !configured_ || !calibrated_ || !trackingReset_)
         return false;
 
-    failed_ = false;
     health_ = Health::Unknown;
     running_ = true;
     worker_ = std::thread([this]
@@ -139,29 +150,42 @@ void OtosStream::stop()
 
 void OtosStream::run()
 {
-    auto nextTick = std::chrono::steady_clock::now();
-    int consecutiveFailures = 0;
+    bool transportDegraded = false;
     while (running_.load())
     {
+        const auto tick = std::chrono::steady_clock::now();
         std::string packet;
-        const Health health = readPositionPacket(packet);
+        Health health = readPositionPacket(packet);
+        if (health == Health::Healthy && transportDegraded && !canVerifyContinuity_)
+            health = Health::TrackingReferenceLost;
         const Health previous = health_.exchange(health);
-        if (health != previous && !(previous == Health::Unknown && health == Health::Healthy))
-            std::fprintf(stderr, "OTOS %s\n", healthMessage(health));
 
-        // Tilt and optical warnings can clear on their own. Suppress packets
-        // while they are active and only latch persistent sensor/read errors.
-        if (health == Health::Healthy || health == Health::Warning)
-            consecutiveFailures = 0;
-        else if (++consecutiveFailures >= kMaxConsecutiveFailures)
+        if (health == Health::Fatal || health == Health::TrackingReferenceLost ||
+            health == Health::InvalidMeasurement)
         {
-            std::fprintf(stderr, "OTOS persistent failure: %s\n", healthMessage(health));
+            std::fprintf(stderr, "OTOS stream halted: %s\n", healthMessage(health));
             failed_ = true;
             return;
         }
 
+        if (health == Health::I2cFailure)
+        {
+            if (!transportDegraded)
+                std::fprintf(stderr, "OTOS stream degraded: I2C read failed; retrying\n");
+            transportDegraded = true;
+        }
+        else if (health == Health::Warning && previous != Health::Warning)
+        {
+            std::fprintf(stderr, "OTOS stream paused: %s\n", healthMessage(health));
+        }
+
         if (health == Health::Healthy)
         {
+            if (transportDegraded)
+                std::fprintf(stderr, "OTOS I2C recovered; resuming with the existing tracking reference\n");
+            else if (previous == Health::Warning)
+                std::fprintf(stderr, "OTOS readings recovered; resuming pose stream\n");
+            transportDegraded = false;
             const bool sent = packets_.send(packet);
             if (config_.debugPackets)
             {
@@ -171,11 +195,8 @@ void OtosStream::run()
             }
         }
 
-        nextTick += kSamplePeriod;
-        const auto now = std::chrono::steady_clock::now();
-        if (nextTick < now)
-            nextTick = now;
-        std::this_thread::sleep_until(nextTick);
+        const auto period = health == Health::I2cFailure ? kTransportRetryPeriod : kSamplePeriod;
+        std::this_thread::sleep_until(tick + period);
     }
 }
 
@@ -185,6 +206,11 @@ Otos::Health OtosStream::readPositionPacket(std::string &packet)
     const Health health = sensor_.samplePosition(pose);
     if (health != Health::Healthy)
         return health;
+    // Check after reading the pose so a reboot between status and pose cannot
+    // turn a reset position into a packet from the previous tracking frame.
+    const Health reference = sensor_.checkTrackingReference();
+    if (reference != Health::Healthy)
+        return reference;
     packet = packet::otosPose(pose);
     return packet.empty() ? Health::InvalidMeasurement : Health::Healthy;
 }

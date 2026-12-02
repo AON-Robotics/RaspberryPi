@@ -2,13 +2,19 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
+#include <cstdlib>
+#include <fcntl.h>
 #include <linux/i2c-dev.h>
 #include <linux/i2c.h>
+#include <poll.h>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <unistd.h>
 
 namespace
 {
@@ -17,8 +23,13 @@ using Health = Otos::Health;
 using namespace std::chrono_literals;
 
 std::atomic<int> readResult{2};
+std::atomic<int> poseReadResult{2};
+std::atomic<int> referenceReadResult{2};
 std::atomic<int> writeResult{1};
 std::atomic<uint8_t> statusByte{0};
+std::atomic<uint8_t> selfTestByte{0};
+std::atomic<uint8_t> firmwareVersion{0x34};
+std::atomic<bool> positionChanged{false};
 std::atomic<int> samples{0};
 std::array<std::atomic<int>, 256> writes{};
 
@@ -42,6 +53,87 @@ void waitFor(Predicate ready, const char *message)
 bool near(float actual, float expected)
 {
     return std::abs(actual - expected) < 0.00001f;
+}
+
+class PseudoTerminal
+{
+  public:
+    PseudoTerminal()
+    {
+        master_ = ::posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+        check(master_ >= 0, "could not allocate a serial pseudo-terminal");
+        check(::grantpt(master_) == 0 && ::unlockpt(master_) == 0,
+              "could not unlock the serial pseudo-terminal");
+        const char *path = ::ptsname(master_);
+        check(path != nullptr, "could not resolve the serial pseudo-terminal path");
+        path_ = path;
+    }
+
+    ~PseudoTerminal() { ::close(master_); }
+
+    PseudoTerminal(const PseudoTerminal &) = delete;
+    PseudoTerminal &operator=(const PseudoTerminal &) = delete;
+
+    const std::string &path() const { return path_; }
+
+    void expectPacket(const std::string &expected) const
+    {
+        std::string received;
+        waitFor([&]
+        {
+            received += readAvailable();
+            return received.find('\n') != std::string::npos;
+        }, "no pose packet reached the serial endpoint");
+        check(received.compare(0, received.find('\n') + 1, expected) == 0,
+              "serial endpoint received the wrong pose packet");
+    }
+
+    void discardQueuedPackets() const { readAvailable(); }
+
+    void expectQuiet() const
+    {
+        pollfd pending{master_, POLLIN, 0};
+        check(::poll(&pending, 1, 150) == 0, "serial endpoint was active during an unhealthy read");
+    }
+
+  private:
+    std::string readAvailable() const
+    {
+        std::string received;
+        char buffer[256];
+        ssize_t count = 0;
+        while ((count = ::read(master_, buffer, sizeof(buffer))) > 0)
+            received.append(buffer, static_cast<size_t>(count));
+        // The slave may not have opened yet on the first healthy sample.
+        check(count == 0 || errno == EAGAIN || errno == EIO, "failed to read the serial endpoint");
+        return received;
+    }
+
+    int master_ = -1;
+    std::string path_;
+};
+
+void startStream(vexpi::OtosStream &stream)
+{
+    writes[Otos::kRegImuCalib] = 0;
+    writes[Otos::kRegReset] = 0;
+    writes[Otos::kRegSelfTest] = 0;
+    check(stream.initialize() && stream.configure(), "failed to set up OTOS");
+    check(writes[Otos::kRegImuCalib] == 0 && writes[Otos::kRegReset] == 0 && !stream.start(),
+          "initialization or configuration calibrated or reset OTOS");
+    check(stream.calibrateImu() && writes[Otos::kRegImuCalib] == 1 &&
+              writes[Otos::kRegReset] == 0 && !stream.start(),
+          "IMU calibration reset tracking");
+    check(stream.resetTracking() && writes[Otos::kRegReset] == 1, "tracking reset failed");
+    check(stream.start(), "OTOS worker failed to start");
+    check(!stream.initialize() && !stream.configure() && !stream.calibrateImu() &&
+              !stream.resetTracking(), "setup operation was allowed while streaming");
+}
+
+void checkStartupWritesOnly()
+{
+    check(writes[Otos::kRegSelfTest] == 1 && writes[Otos::kRegImuCalib] == 1 &&
+              writes[Otos::kRegReset] == 1, "runtime issued a self-test, calibration, or reset");
 }
 
 void testRegisters()
@@ -82,6 +174,11 @@ void testRegisters()
     catch (const std::runtime_error &) { velocityThrew = true; }
     check(positionThrew && velocityThrew, "legacy getter silently accepted failed I2C read");
     readResult = 2;
+    poseReadResult = 1;
+    check(sensor.samplePosition(pose) == Health::I2cFailure && !sensor.readVelocity(pose) &&
+              pose.x == unchanged.x && pose.y == unchanged.y && pose.h == unchanged.h,
+          "failed pose register read was accepted after a healthy status read");
+    poseReadResult = 2;
 
     for (const int count : {-1, 0, 2})
     {
@@ -110,62 +207,99 @@ void testRegisters()
 
 void testStream()
 {
-    // A path below /dev/null cannot be opened as a serial device.
-    vexpi::PacketSender packets("/dev/null/v5");
+    firmwareVersion = 0x10;
+    PseudoTerminal terminal;
+    vexpi::PacketSender packets(terminal.path());
     vexpi::OtosStream stream("/dev/null", packets);
-    writes[Otos::kRegReset] = 0;
+    startStream(stream);
+    const std::string initialPacket = "O,-98.425,196.850,180.000\n";
+    const std::string recoveredPacket = "O,-98.425,98.425,180.000\n";
+    terminal.expectPacket(initialPacket);
 
-    check(stream.initialize() && stream.configure(), "failed to set up OTOS");
-    check(writes[Otos::kRegImuCalib] == 0 && writes[Otos::kRegReset] == 0 && !stream.start(),
-          "initialization or configuration calibrated or reset OTOS");
-    check(stream.calibrateImu() && writes[Otos::kRegImuCalib] == 1 &&
-              writes[Otos::kRegReset] == 0 && !stream.start(),
-          "IMU calibration reset tracking");
-    check(stream.resetTracking() && writes[Otos::kRegReset] == 1, "tracking reset failed");
-
-    statusByte = 0x01;
-    const auto warningStart = samples.load();
-    check(stream.start(), "warning test worker failed to start");
-    check(!stream.initialize() && !stream.configure() && !stream.calibrateImu() &&
-              !stream.resetTracking(),
-          "setup operation was allowed while streaming");
-    waitFor([&] { return samples >= warningStart + 55; }, "warning halted polling");
-    check(stream.health() == Health::Warning && !stream.failed(), "warning was treated as fatal");
-
-    statusByte = 0;
-    waitFor([&] { return stream.health() == Health::Healthy; }, "sensor did not recover from warning");
+    for (const uint8_t warning : {0x01, 0x02})
+    {
+        statusByte = warning;
+        waitFor([&] { return stream.health() == Health::Warning; }, "warning was not reported");
+        terminal.discardQueuedPackets();
+        terminal.expectQuiet();
+        check(!stream.failed(), "warning was treated as fatal");
+        statusByte = 0;
+        terminal.expectPacket(initialPacket);
+    }
 
     readResult = 1;
-    waitFor([&] { return stream.health() == Health::I2cFailure; }, "partial I2C read was not reported");
-    check(!stream.failed(), "temporary I2C failure halted worker");
-    const auto partialStart = samples.load();
-    waitFor([&] { return samples >= partialStart + 30; }, "worker stopped on partial reads");
-
-    readResult = 2;
-    waitFor([&] { return stream.health() == Health::Healthy; }, "I2C read did not recover");
-    const auto serialFailureStart = samples.load();
-    waitFor([&] { return samples >= serialFailureStart + 55; }, "serial outage halted sampling");
-    check(stream.health() == Health::Healthy && !stream.failed(), "serial outage changed sensor health");
-
-    const auto secondFaultStart = samples.load();
-    statusByte = 0x40;
-    waitFor([&] { return samples >= secondFaultStart + 30; }, "recovery did not clear failure streak");
-    check(stream.health() == Health::Fatal && !stream.failed(), "worker latched nonconsecutive faults");
-    stream.stop();
-
-    for (const auto failure : {Health::Fatal, Health::I2cFailure})
+    waitFor([&] { return stream.health() == Health::I2cFailure; }, "partial status read was not reported");
+    terminal.discardQueuedPackets();
+    const auto outageStart = samples.load();
+    const auto outageBegan = std::chrono::steady_clock::now();
+    while (samples < outageStart + 51 && !stream.failed())
     {
-        statusByte = failure == Health::Fatal ? 0x80 : 0;
-        readResult = failure == Health::I2cFailure ? 1 : 2;
-        const auto failureStart = samples.load();
-        check(stream.start(), "persistent failure test worker failed to start");
-        waitFor([&] { return stream.failed(); }, "persistent failure was not latched");
-        stream.stop();
-        check(stream.health() == failure && samples == failureStart + 50,
-              "persistent failure stopped at the wrong threshold");
+        terminal.expectQuiet();
+        check(std::chrono::steady_clock::now() - outageBegan < 8s, "I2C retries stopped polling");
     }
-    check(writes[Otos::kRegImuCalib] == 1 && writes[Otos::kRegReset] == 1,
-          "runtime issued a calibration or reset");
+    check(!stream.failed(), "I2C outage exceeded the old cutoff and halted the worker");
+    check(std::chrono::steady_clock::now() - outageBegan >= 4s, "I2C retries were not paced");
+    positionChanged = true;
+    readResult = 2;
+    terminal.expectPacket(recoveredPacket);
+
+    for (auto *read : {&poseReadResult, &referenceReadResult})
+    {
+        *read = 1;
+        waitFor([&] { return stream.health() == Health::I2cFailure; }, "incomplete pose or reference read was accepted");
+        terminal.discardQueuedPackets();
+        terminal.expectQuiet();
+        *read = 2;
+        terminal.expectPacket(recoveredPacket);
+    }
+
+    statusByte = 0x80;
+    waitFor([&] { return stream.failed(); }, "fatal sensor status did not halt the worker");
+    check(stream.health() == Health::Fatal, "fatal sensor status was misclassified");
+    terminal.discardQueuedPackets();
+    statusByte = 0;
+    terminal.expectQuiet();
+    stream.stop();
+    check(!stream.start(), "worker restarted after a fatal fault without calibration and reset");
+    checkStartupWritesOnly();
+    positionChanged = false;
+}
+
+void testUnverifiedRecovery(uint8_t version, bool sensorRebooted)
+{
+    firmwareVersion = version;
+    PseudoTerminal terminal;
+    vexpi::PacketSender packets(terminal.path());
+    vexpi::OtosStream stream("/dev/null", packets);
+    startStream(stream);
+    terminal.expectPacket("O,-98.425,196.850,180.000\n");
+
+    readResult = 1;
+    waitFor([&] { return stream.health() == Health::I2cFailure; }, "I2C outage was not reported");
+    terminal.discardQueuedPackets();
+    terminal.expectQuiet();
+    if (sensorRebooted)
+        selfTestByte = 0;
+    readResult = 2;
+    waitFor([&] { return stream.failed(); }, "worker resumed without evidence of tracking continuity");
+    check(stream.health() == Health::TrackingReferenceLost, "lost tracking reference was misclassified");
+    terminal.expectQuiet();
+    stream.stop();
+    check(!stream.start(), "worker restarted with an unverified tracking reference");
+    checkStartupWritesOnly();
+}
+
+void testUnavailableSerial()
+{
+    firmwareVersion = 0x10;
+    vexpi::PacketSender packets("/dev/null/v5");
+    vexpi::OtosStream stream("/dev/null", packets);
+    startStream(stream);
+    const auto firstSample = samples.load();
+    waitFor([&] { return samples >= firstSample + 55; }, "serial outage halted sampling");
+    check(stream.health() == Health::Healthy && !stream.failed(), "serial outage changed sensor health");
+    stream.stop();
+    checkStartupWritesOnly();
 }
 } // namespace
 
@@ -185,6 +319,8 @@ extern "C" int __wrap_ioctl(int, unsigned long request, ...)
     {
         check(first.len > 1, "write omitted register data");
         ++writes[reg];
+        if (reg == Otos::kRegSelfTest && writeResult == 1)
+            selfTestByte = 0x04;
         return writeResult;
     }
 
@@ -194,10 +330,10 @@ extern "C" int __wrap_ioctl(int, unsigned long request, ...)
     std::array<uint8_t, 256> registers{};
     registers[Otos::kRegProductId] = Otos::kProductId;
     registers[Otos::kRegHwVersion] = 0x12;
-    registers[Otos::kRegFwVersion] = 0x34;
-    registers[Otos::kRegSelfTest] = 0x04;
+    registers[Otos::kRegFwVersion] = firmwareVersion;
+    registers[Otos::kRegSelfTest] = selfTestByte;
     registers[Otos::kRegStatus] = statusByte;
-    registers[Otos::kRegPosXL + 1] = 0x40; // 16384
+    registers[Otos::kRegPosXL + 1] = positionChanged ? 0x20 : 0x40; // 8192 or 16384
     registers[Otos::kRegPosXL + 3] = 0xE0; // -8192
     registers[Otos::kRegPosXL + 5] = 0x80; // -32768
     registers[Otos::kRegVelXL + 1] = 0x80; // -32768
@@ -207,8 +343,19 @@ extern "C" int __wrap_ioctl(int, unsigned long request, ...)
     // Even a populated buffer is untrustworthy when the transfer count is wrong.
     for (uint16_t i = 0; i < second.len; ++i)
         second.buf[i] = registers[reg + i];
-    if (reg == Otos::kRegStatus && second.len > 1)
+    if (reg == Otos::kRegStatus)
+    {
+        check(second.len == 1, "status was not read separately from pose");
         ++samples;
+    }
+    if (reg == Otos::kRegPosXL || reg == Otos::kRegVelXL)
+    {
+        check(second.len == 6, "pose read did not request exactly six bytes");
+        if (poseReadResult != 2)
+            return poseReadResult;
+    }
+    if (reg == Otos::kRegSelfTest && referenceReadResult != 2)
+        return referenceReadResult;
     return readResult;
 }
 
@@ -218,4 +365,7 @@ int main()
         std::atomic_init(&count, 0);
     testRegisters();
     testStream();
+    testUnverifiedRecovery(0x10, true);
+    testUnverifiedRecovery(0x11, false);
+    testUnavailableSerial();
 }

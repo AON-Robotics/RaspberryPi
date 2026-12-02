@@ -54,6 +54,7 @@ class OtosStream
     std::atomic<bool> failed_{false};
     std::atomic<Otos::Health> health_{Otos::Health::Unknown};
     bool initialized_ = false;
+    bool canVerifyContinuity_ = false;
     bool configured_ = false;
     bool calibrated_ = false;
     bool trackingReset_ = false;
