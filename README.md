@@ -4,7 +4,8 @@ The team's Raspberry Pi is already set up. The project lives at
 `/home/aonpi/RaspberryPi`, and `vexp.service` automatically runs
 `build/vexpi` when the Pi boots.
 
-The main runtime reads OTOS and sends pose packets to the VEX V5 User Port.
+The main runtime streams OTOS poses and answers V5 PING commands over the same
+USB User Port. PING works while OTOS is calibrating or unavailable.
 Keep the robot flat and still when starting it so OTOS can calibrate.
 
 ## Turn the runtime on or off
@@ -35,6 +36,7 @@ For boot on/off controls and updating code, see [deployment.md](docs/deployment.
 | Camera processing | `src/vision/` and `include/vexpi/vision/` |
 | Shared V5 serial communication | `src/serial/` and `include/vexpi/serial/` |
 | Packet formats | `src/protocol/` and `include/vexpi/protocol/` |
+| V5 command polling, handlers, and dispatch | `src/commands/v5_commands.cpp` and `include/vexpi/commands/v5_commands.hpp` |
 | A standalone demo or diagnostic | `apps/` (camera demos go in `apps/vision/`) |
 | Tests | `tests/<component>/` |
 | Sources and libraries to build | `CMakeLists.txt` |
@@ -62,4 +64,7 @@ runtime stays stopped until all steps succeed. No service reinstall is needed
 for normal C++ changes.
 
 OTOS sends `O,<x inches>,<y inches>,<heading degrees>` packets. Packet formats
-and V5 receiver guidance are in [serial-protocol.md](docs/serial-protocol.md).
+and guidance on the V5 receiver and adding commands are in
+[serial-protocol.md](docs/serial-protocol.md).
+For automated checks and a sensor-free test on the physical Brain, see the
+[USB serial testing guide](docs/serial-testing.md).

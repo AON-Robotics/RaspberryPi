@@ -22,13 +22,15 @@ endif()
 option(VEXPI_BUILD_VISION "Build the OAK-D Lite vision library and apps" OFF)
 
 # ---------------------------------------------------------------------------
-# vexpi_core -- no camera dependencies: serial output, packet format, OTOS
+# vexpi_core -- no camera dependencies: serial I/O, commands, packet formats, OTOS
 # ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 
 add_library(vexpi_core
     src/serial/serial_link.cpp
     src/serial/packet_sender.cpp
+    src/commands/v5_commands.cpp
+    src/protocol/command_packet.cpp
     src/protocol/vex_packet.cpp
     src/otos/otos.cpp
     src/otos/otos_stream.cpp)
@@ -65,6 +67,9 @@ endif()
 add_executable(vexpi apps/main.cpp)
 target_link_libraries(vexpi PRIVATE vexpi_core)
 
+add_executable(vexpi_serial_diag apps/serial_diag.cpp)
+target_link_libraries(vexpi_serial_diag PRIVATE vexpi_core)
+
 if(VEXPI_BUILD_VISION)
     add_executable(red_tracker apps/vision/red_tracker.cpp)
     target_link_libraries(red_tracker PRIVATE vexpi_vision)
@@ -82,7 +87,12 @@ if(BUILD_TESTING)
     add_executable(vexpi_serial_test tests/serial/recovery_test.cpp)
     target_link_libraries(vexpi_serial_test PRIVATE vexpi_core)
     add_test(NAME serial_recovery COMMAND vexpi_serial_test)
-    set_tests_properties(serial_recovery PROPERTIES TIMEOUT 10)
+    add_executable(vexpi_serial_commands_test tests/serial/commands_test.cpp src/serial/serial_link.cpp)
+    target_link_libraries(vexpi_serial_commands_test PRIVATE vexpi_core)
+    # Wrap the serial write syscall to force short ACK writes on the pseudo-terminal.
+    target_link_options(vexpi_serial_commands_test PRIVATE "LINKER:--wrap=write")
+    add_test(NAME serial_commands COMMAND vexpi_serial_commands_test)
+    set_tests_properties(serial_recovery serial_commands PROPERTIES TIMEOUT 10)
     add_executable(vexpi_otos_test tests/otos/otos_test.cpp
         src/otos/otos.cpp src/otos/otos_stream.cpp)
     target_link_libraries(vexpi_otos_test PRIVATE vexpi_core)

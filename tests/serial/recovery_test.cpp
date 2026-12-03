@@ -26,12 +26,25 @@ int main()
     char bytes[64];
     check(::read(master, bytes, sizeof(bytes)) == 8);
 
+    check(::write(master, "C", 1) == 1);
+    auto received = sender.tryRead(bytes, sizeof(bytes));
+    const auto readDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (!received && std::chrono::steady_clock::now() < readDeadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        received = sender.tryRead(bytes, sizeof(bytes));
+    }
+    check(received && received->size == 1 && bytes[0] == 'C');
+
     vexpi::SerialLink stalled;
     check(stalled.open(path));
     const auto start = std::chrono::steady_clock::now();
-    check(!stalled.write(std::string(1024 * 1024, 'x')));
+    const auto partial = stalled.write(std::string(1024 * 1024, 'x'));
+    check(partial.status == vexpi::SerialLink::WriteStatus::partial && partial.bytesWritten > 0);
     check(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
     ::close(master);
+    const auto hangup = stalled.write("A,1,OK\n", std::chrono::milliseconds::zero());
+    check(hangup.status == vexpi::SerialLink::WriteStatus::ioError && hangup.bytesWritten == 0);
     check(!sender.send("O,1,2,3\n"));
     ::unlink(path.c_str());
 
@@ -40,6 +53,7 @@ int main()
     check(::symlink(::ptsname(replacement), path.c_str()) == 0);
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     check(sender.send("O,4,5,6\n"));
+    check(sender.trySend("A,1,OK\n", received->connection) == vexpi::PacketSender::WriteResult::dropped);
     check(::read(replacement, bytes, sizeof(bytes)) == 8);
     ::close(replacement);
     ::unlink(path.c_str());
