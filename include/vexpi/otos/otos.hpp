@@ -62,6 +62,17 @@ class Otos
         bool ok() const { return !opticalFatal && !imuFatal; }
     };
 
+    enum class Health
+    {
+        Unknown,
+        Healthy,
+        Warning,
+        Fatal,
+        I2cFailure,
+        TrackingReferenceLost,
+        InvalidMeasurement
+    };
+
     // Throws std::runtime_error if the i2c bus device cannot be opened.
     explicit Otos(const std::string &bus = kDefaultBus);
     ~Otos();
@@ -70,7 +81,7 @@ class Otos
     Otos &operator=(const Otos &) = delete;
 
     bool connected();
-    void version(uint8_t &hwMajor, uint8_t &hwMinor, uint8_t &fwMajor, uint8_t &fwMinor);
+    bool version(uint8_t &hwMajor, uint8_t &hwMinor, uint8_t &fwMajor, uint8_t &fwMinor);
     bool selfTest();
 
     // Robot MUST be completely stationary. 255 samples ~= 612 ms.
@@ -88,16 +99,25 @@ class Otos
     bool setOffset(const Pose &p);
 
     bool readStatus(Status &out); // false on I2C read failure
+    // The firmware 1.0 startup self-test result survives normal tracking but clears on boot.
+    [[nodiscard]] Health checkTrackingReference();
+    // Checked reads leave out unchanged unless the measurement is healthy.
+    [[nodiscard]] Health samplePosition(Pose &out);
+    [[nodiscard]] bool readPosition(Pose &out);
+    [[nodiscard]] bool readVelocity(Pose &out);
+
+    // Convenience getters throw std::runtime_error if the measurement is unavailable.
     Pose position();
-    bool readPosition(Pose &out); // false on I2C read failure
     Pose velocity();
 
   private:
+    static Status decodeStatus(uint8_t raw);
+    static Pose decodePose(const uint8_t *raw, float xyScale, float hScale);
     static uint8_t encodeScalar(float scalar);
     static void packPose(uint8_t *raw, const Pose &p);
     static void sleepMs(int ms);
 
-    Pose readPose(uint8_t reg, float xyScale, float hScale, bool *ok = nullptr);
+    Health samplePose(uint8_t reg, float xyScale, float hScale, Pose &out);
 
     // Repeated-start combined transaction; the OTOS auto-increments registers.
     bool readRegs(uint8_t reg, uint8_t *buf, size_t len);

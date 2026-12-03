@@ -19,8 +19,10 @@ packet builders but run separately.
 | `depth_center_demo` | `<centimetres>,<offset>\n` | Legacy untagged center distance. The offset is currently zero. |
 
 For example, `O,12.000,3.000,-90.000` means 12 inches forward, 3 inches
-right, and a heading of -90 degrees. OTOS warnings, faults, and I²C read
-errors suppress pose packets until readings recover.
+right, and a heading of -90 degrees. OTOS warnings pause pose packets until
+readings recover. After an I²C outage, packets resume only if the tracking
+reference is verified. Fatal sensor faults and lost references require an
+operator restart as described in [deployment.md](deployment.md).
 
 ## Receiver behavior
 

@@ -35,14 +35,16 @@ bool Otos::connected()
     return readRegs(kRegProductId, &id, 1) && id == kProductId;
 }
 
-void Otos::version(uint8_t &hwMajor, uint8_t &hwMinor, uint8_t &fwMajor, uint8_t &fwMinor)
+bool Otos::version(uint8_t &hwMajor, uint8_t &hwMinor, uint8_t &fwMajor, uint8_t &fwMinor)
 {
     uint8_t v[2] = {0, 0};
-    readRegs(kRegHwVersion, v, 2);
+    if (!readRegs(kRegHwVersion, v, 2))
+        return false;
     hwMajor = v[0] >> 4;
     hwMinor = v[0] & 0x0F;
     fwMajor = v[1] >> 4;
     fwMinor = v[1] & 0x0F;
+    return true;
 }
 
 bool Otos::selfTest()
@@ -117,22 +119,53 @@ bool Otos::readStatus(Status &out)
     uint8_t v = 0;
     if (!readRegs(kRegStatus, &v, 1))
         return false;
-    out.tiltWarning = v & 0x01;
-    out.opticalWarning = v & 0x02;
-    out.opticalFatal = v & 0x40;
-    out.imuFatal = v & 0x80;
+    out = decodeStatus(v);
     return true;
 }
 
-Otos::Pose Otos::position() { return readPose(kRegPosXL, kInt16ToMeter, kInt16ToRad); }
+Otos::Health Otos::checkTrackingReference()
+{
+    uint8_t selfTest = 0;
+    if (!readRegs(kRegSelfTest, &selfTest, 1))
+        return Health::I2cFailure;
+    return (selfTest & 0x0F) == 0x04 ? Health::Healthy : Health::TrackingReferenceLost;
+}
+
+Otos::Status Otos::decodeStatus(uint8_t raw)
+{
+    return {(raw & 0x01) != 0, (raw & 0x02) != 0, (raw & 0x40) != 0, (raw & 0x80) != 0};
+}
+
+Otos::Health Otos::samplePosition(Pose &out)
+{
+    return samplePose(kRegPosXL, kInt16ToMeter, kInt16ToRad, out);
+}
 
 bool Otos::readPosition(Pose &out)
 {
-    bool ok = false;
-    out = readPose(kRegPosXL, kInt16ToMeter, kInt16ToRad, &ok);
-    return ok;
+    return samplePosition(out) == Health::Healthy;
 }
-Otos::Pose Otos::velocity() { return readPose(kRegVelXL, kInt16ToMps, kInt16ToRps); }
+
+bool Otos::readVelocity(Pose &out)
+{
+    return samplePose(kRegVelXL, kInt16ToMps, kInt16ToRps, out) == Health::Healthy;
+}
+
+Otos::Pose Otos::position()
+{
+    Pose pose;
+    if (!readPosition(pose))
+        throw std::runtime_error("OTOS position unavailable");
+    return pose;
+}
+
+Otos::Pose Otos::velocity()
+{
+    Pose pose;
+    if (!readVelocity(pose))
+        throw std::runtime_error("OTOS velocity unavailable");
+    return pose;
+}
 
 uint8_t Otos::encodeScalar(float scalar)
 {
@@ -152,20 +185,31 @@ void Otos::packPose(uint8_t *raw, const Pose &p)
     raw[5] = (h >> 8) & 0xFF;
 }
 
-Otos::Pose Otos::readPose(uint8_t reg, float xyScale, float hScale, bool *ok)
+Otos::Pose Otos::decodePose(const uint8_t *raw, float xyScale, float hScale)
 {
-    uint8_t raw[6] = {0};
-    Pose p;
-    if (!readRegs(reg, raw, 6))
-    {
-        if (ok) *ok = false;
-        return p;
-    }
-    if (ok) *ok = true;
-    p.x = static_cast<int16_t>((raw[1] << 8) | raw[0]) * xyScale;
-    p.y = static_cast<int16_t>((raw[3] << 8) | raw[2]) * xyScale;
-    p.h = static_cast<int16_t>((raw[5] << 8) | raw[4]) * hScale;
-    return p;
+    return {static_cast<int16_t>((raw[1] << 8) | raw[0]) * xyScale,
+            static_cast<int16_t>((raw[3] << 8) | raw[2]) * xyScale,
+            static_cast<int16_t>((raw[5] << 8) | raw[4]) * hScale};
+}
+
+Otos::Health Otos::samplePose(uint8_t reg, float xyScale, float hScale, Pose &out)
+{
+    Status status;
+    if (!readStatus(status))
+        return Health::I2cFailure;
+    if (!status.ok())
+        return Health::Fatal;
+    if (status.tiltWarning || status.opticalWarning)
+        return Health::Warning;
+
+    uint8_t raw[6] = {};
+    if (!readRegs(reg, raw, sizeof(raw)))
+        return Health::I2cFailure;
+    const Pose pose = decodePose(raw, xyScale, hScale);
+    if (!std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.h))
+        return Health::InvalidMeasurement;
+    out = pose;
+    return Health::Healthy;
 }
 
 bool Otos::readRegs(uint8_t reg, uint8_t *buf, size_t len)
@@ -181,7 +225,7 @@ bool Otos::readRegs(uint8_t reg, uint8_t *buf, size_t len)
     msgs[1].buf = buf;
 
     i2c_rdwr_ioctl_data xfer{msgs, 2};
-    return ::ioctl(fd_, I2C_RDWR, &xfer) >= 0;
+    return ::ioctl(fd_, I2C_RDWR, &xfer) == 2;
 }
 
 bool Otos::writeRegs(uint8_t reg, const uint8_t *data, size_t len)
@@ -199,7 +243,7 @@ bool Otos::writeRegs(uint8_t reg, const uint8_t *data, size_t len)
     msg.buf = out;
 
     i2c_rdwr_ioctl_data xfer{&msg, 1};
-    return ::ioctl(fd_, I2C_RDWR, &xfer) >= 0;
+    return ::ioctl(fd_, I2C_RDWR, &xfer) == 1;
 }
 
 bool Otos::writeReg(uint8_t reg, uint8_t value) { return writeRegs(reg, &value, 1); }
