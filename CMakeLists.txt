@@ -76,7 +76,7 @@ if(VEXPI_BUILD_VISION)
     target_link_libraries(depth_center_demo PRIVATE vexpi_vision)
 endif()
 
-# The protocol test runs without a sensor or camera.
+# These tests run without sensors or a camera.
 include(CTest)
 if(BUILD_TESTING)
     add_executable(vexpi_packet_test tests/protocol/packet_test.cpp src/protocol/vex_packet.cpp)
@@ -85,8 +85,13 @@ if(BUILD_TESTING)
     add_executable(vexpi_serial_test tests/serial/recovery_test.cpp)
     target_link_libraries(vexpi_serial_test PRIVATE vexpi_core)
     add_test(NAME serial_recovery COMMAND vexpi_serial_test)
-    add_executable(vexpi_serial_commands_test tests/serial/commands_test.cpp)
-    target_link_libraries(vexpi_serial_commands_test PRIVATE vexpi_core)
-    add_test(NAME serial_commands COMMAND vexpi_serial_commands_test)
-    set_tests_properties(serial_recovery serial_commands PROPERTIES TIMEOUT 10)
+    set_tests_properties(serial_recovery PROPERTIES TIMEOUT 10)
+    add_executable(vexpi_otos_test tests/otos/otos_test.cpp
+        src/otos/otos.cpp src/otos/otos_stream.cpp)
+    target_link_libraries(vexpi_otos_test PRIVATE vexpi_core)
+    # Link the driver into the test directly so ioctl wrapping also works when
+    # vexpi_core is built as a shared library.
+    target_link_options(vexpi_otos_test PRIVATE "LINKER:--wrap=ioctl")
+    add_test(NAME otos_driver COMMAND vexpi_otos_test)
+    set_tests_properties(otos_driver PROPERTIES TIMEOUT 15)
 endif()

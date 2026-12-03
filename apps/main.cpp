@@ -62,42 +62,49 @@ int main(int argc, char **argv)
     vexpi::PacketSender packets(port);
     vexpi::OtosConfig otosConfig = vexpi::robot::otosConfig();
     otosConfig.debugPackets = debugPackets;
-    std::atomic<bool> commandsRunning{true};
-    std::thread commands([&]
-    {
-        while (commandsRunning)
-        {
-            packets.pollCommands();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-    });
-    while (!stopRequested)
+    bool calibrationAttempted = false;
+    bool streamStarted = false;
+    while (!stopRequested && !calibrationAttempted)
     {
         try
         {
             // Reopen the bus on every attempt, including when it appeared late.
             vexpi::OtosStream otos(bus, packets, otosConfig);
-            if (otos.calibrate() && !stopRequested && otos.start())
+            if (otos.initialize() && otos.configure() && !stopRequested)
             {
-                std::fprintf(stderr, "OTOS stream started\n");
-                while (!stopRequested && !otos.failed())
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                otos.stop();
+                calibrationAttempted = true;
+                if (otos.calibrateImu() && !stopRequested && otos.resetTracking() &&
+                    !stopRequested && otos.start())
+                {
+                    streamStarted = true;
+                    std::fprintf(stderr, "OTOS stream started\n");
+                    while (!stopRequested && !otos.failed())
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    otos.stop();
+                }
             }
         }
         catch (const std::exception &e)
         {
             std::fprintf(stderr, "OTOS startup/worker error: %s\n", e.what());
         }
-        if (!stopRequested)
+        if (!stopRequested && !calibrationAttempted)
         {
             std::fprintf(stderr, "Retrying OTOS initialization in 2 seconds\n");
             for (int i = 0; i < 20 && !stopRequested; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
-    commandsRunning = false;
-    commands.join();
+    if (!stopRequested)
+    {
+        // The worker handles transport retries. A terminal fault needs a new,
+        // deliberate startup, so keep systemd from automatically restarting us.
+        const char *stage = streamStarted ? "stream halted" : "startup failed";
+        std::fprintf(stderr, "OTOS %s; operator intervention required. Restart manually with the robot flat and still\n",
+                     stage);
+        while (!stopRequested)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     std::fprintf(stderr, "VEX coprocessor stopped\n");
     return 0;
 }

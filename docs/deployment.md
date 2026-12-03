@@ -1,7 +1,7 @@
 # Running and updating the team's Pi
 
 The Pi already has its dependencies, hardware access, and boot service set up.
-Use the existing checkout at `/home/aonpi/RaspberryPi5VEX`.
+Use the existing checkout at `/home/aonpi/RaspberryPi`.
 `vexp.service` runs `build/vexpi` as `aonpi` automatically at boot.
 
 ## On, off, and logs
@@ -12,6 +12,7 @@ Use the existing checkout at `/home/aonpi/RaspberryPi5VEX`.
 | Stop now | `sudo systemctl stop vexp.service` |
 | Restart after changes | `sudo systemctl restart vexp.service` |
 | Check status | `systemctl status vexp.service` |
+| Inspect the installed unit and overrides | `systemctl cat vexp.service` |
 | Follow logs | `journalctl -u vexp.service -f` |
 | View this boot's logs | `journalctl -b -u vexp.service --no-pager` |
 | Stop now and stay off after reboot | `sudo systemctl disable --now vexp.service` |
@@ -21,12 +22,25 @@ These commands control the coprocessor program, not power to the Pi.
 A normal `stop` leaves automatic startup enabled for the next reboot.
 Ctrl-C exits the log viewer without stopping the program.
 
-Keep the robot flat and still whenever the runtime starts: OTOS calibrates at
-startup. Look for `OTOS stream started` when the sensor is ready and
-`V5 User Port connected` when the Brain is available. OTOS startup retries every
-two seconds. The serial worker retries the V5 connection once per second and
-handles commands independently of OTOS. A process crash restarts the runtime
-after five seconds.
+Keep the robot flat and still whenever the runtime starts, since OTOS calibrates
+at startup. Look for `OTOS stream started`, then `V5 User Port connected` when the
+V5 is available. OTOS detection and configuration retry every two seconds before
+calibration. The runtime pauses pose transmission during tilt or optical tracking
+warnings and resumes when healthy readings return. During an I²C outage it logs
+degraded operation and retries about every 100 ms with pose transmission paused.
+On SparkFun firmware 1.0, a retained startup self-test result verifies that the
+sensor stayed in the same session. Healthy readings then resume in the existing
+tracking frame. Keep `vexpi` as the only process that writes to the OTOS.
+
+A fatal sensor fault, invalid measurement, or unverified tracking reference
+halts the OTOS worker and logs `operator intervention required`. This also
+applies after an I²C outage on firmware whose continuity behavior is unverified.
+A startup calibration or tracking reset failure similarly requires intervention.
+The service stays running with pose transmission paused. After checking the
+sensor, restart the service with the robot flat and still. The runtime only
+calibrates and resets tracking at startup. V5 connection retries occur when
+healthy readings are available. A process crash restarts the runtime after five
+seconds.
 
 ## Adding a component to the boot runtime
 
@@ -66,13 +80,14 @@ component into `vexpi` using the steps above. The service continues to launch
 Stop the running program before rebuilding:
 
 ```bash
-cd /home/aonpi/RaspberryPi5VEX
+cd /home/aonpi/RaspberryPi
 sudo systemctl stop vexp.service
-cmake -S . -B build && cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure && sudo systemctl start vexp.service
+cmake -S . -B build -DBUILD_TESTING=ON && cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure && sudo systemctl start vexp.service
 ```
 
 The `&&` chain starts the runtime only after configure, build, and tests succeed.
-Fix any failure and rerun it. This preserves the existing CMake options. If your
+Fix any failure and rerun it. `vexpi_packet_test` and the other test executables
+require `BUILD_TESTING=ON` and a completed build before running CTest. If your
 change integrates vision, configure with `-DVEXPI_BUILD_VISION=ON` as well.
 
 ```bash
@@ -80,16 +95,21 @@ systemctl status vexp.service
 journalctl -u vexp.service -f
 ```
 
-Normal code changes need no service reinstall. Only if you edit
-`deploy/vexp.service`, apply that updated unit with `./scripts/install_service.sh`
-from the checkout root; it also restarts the runtime.
+After renaming the checkout, run `systemctl cat vexp.service` and check that the
+installed `WorkingDirectory` is `/home/aonpi/RaspberryPi` and `ExecStart` is
+`/home/aonpi/RaspberryPi/build/vexpi`. Rebuilding leaves the installed unit file
+as it was. If the installed base unit still points to the old directory or you
+changed `deploy/vexp.service`, build first and run `./scripts/install_service.sh`
+from `/home/aonpi/RaspberryPi`. The installer reloads systemd and restarts the
+runtime, so keep the robot flat and still. If a drop-in sets the old paths,
+correct that override as well.
 
 ## Run manually for debugging
 
 Stop the service first so only one program uses the sensor and V5 port:
 
 ```bash
-cd /home/aonpi/RaspberryPi5VEX
+cd /home/aonpi/RaspberryPi
 sudo systemctl stop vexp.service
 ./build/vexpi --debug
 ```

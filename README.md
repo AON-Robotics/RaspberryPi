@@ -1,7 +1,7 @@
 # Raspberry Pi VEX coprocessor
 
 The team's Raspberry Pi is already set up. The project lives at
-`/home/aonpi/RaspberryPi5VEX`, and `vexp.service` automatically runs
+`/home/aonpi/RaspberryPi`, and `vexp.service` automatically runs
 `build/vexpi` when the Pi boots.
 
 The main runtime streams OTOS poses and answers V5 PING commands over the same
@@ -53,9 +53,9 @@ share the runtime's `PacketSender` instead of opening competing V5 connections.
 ## Apply your changes
 
 ```bash
-cd /home/aonpi/RaspberryPi5VEX
+cd /home/aonpi/RaspberryPi
 sudo systemctl stop vexp.service
-cmake -S . -B build && cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure && sudo systemctl start vexp.service
+cmake -S . -B build -DBUILD_TESTING=ON && cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure && sudo systemctl start vexp.service
 ```
 
 If configure, build, or tests fail, fix the error and rerun the command. The

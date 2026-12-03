@@ -6,8 +6,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 User=aonpi
-WorkingDirectory=/home/aonpi/RaspberryPi5VEX
-ExecStart=/home/aonpi/RaspberryPi5VEX/build/vexpi
+WorkingDirectory=/home/aonpi/RaspberryPi
+ExecStart=/home/aonpi/RaspberryPi/build/vexpi
 Restart=on-failure
 RestartSec=5s
 KillSignal=SIGTERM
