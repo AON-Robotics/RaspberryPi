@@ -29,8 +29,7 @@ find_package(Threads REQUIRED)
 add_library(vexpi_core
     src/serial/serial_link.cpp
     src/serial/packet_sender.cpp
-    src/commands/command_dispatcher.cpp
-    src/commands/command_poller.cpp
+    src/commands/v5_commands.cpp
     src/protocol/command_packet.cpp
     src/protocol/vex_packet.cpp
     src/otos/otos.cpp

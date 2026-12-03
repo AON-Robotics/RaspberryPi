@@ -43,9 +43,10 @@ configured port once per second.
 
 `SerialLink` owns the raw USB descriptor. `PacketSender` shares that connection
 between readers and writers and associates a reply with the connection that
-received its request. `CommandPoller` collects complete lines and runs the
-dispatcher outside the serial lock. Packet parsing and ACK formatting live in
-`protocol/command_packet`; the dispatcher and PING handler live in `commands/`.
+received its request. In `commands/v5_commands`, `CommandPoller` collects
+complete lines and calls `CommandDispatcher` outside the serial lock. The
+module also contains the PING handler. Packet parsing and ACK formatting live
+in `protocol/command_packet`.
 
 1. Define the wire contract and receiver behavior before registering the command.
    The parser reads `C,<name>,<id>` and can pass an optional comma and argument

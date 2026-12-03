@@ -1,15 +1,34 @@
 #pragma once
 
-#include "vexpi/commands/command_dispatcher.hpp"
+#include "vexpi/protocol/command_packet.hpp"
 #include "vexpi/serial/packet_sender.hpp"
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 
 namespace vexpi
 {
+
+enum class CommandResult { ok, invalidArguments, unsupported };
+
+class CommandDispatcher
+{
+  public:
+    using Handler = std::function<CommandResult(const packet::CommandRequest &)>;
+
+    CommandDispatcher();
+
+    // Register during setup. Handlers run on the polling thread and must return promptly.
+    bool registerHandler(std::string name, Handler handler);
+    CommandResult dispatch(const packet::CommandRequest &request) const;
+
+  private:
+    std::map<std::string, Handler, std::less<>> handlers_;
+};
 
 // Owns the command stream state. Call poll() from one thread.
 class CommandPoller

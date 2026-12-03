@@ -36,7 +36,7 @@ For boot on/off controls and updating code, see [deployment.md](docs/deployment.
 | Camera processing | `src/vision/` and `include/vexpi/vision/` |
 | Shared V5 serial communication | `src/serial/` and `include/vexpi/serial/` |
 | Packet formats | `src/protocol/` and `include/vexpi/protocol/` |
-| V5 command handlers and dispatch | `src/commands/` and `include/vexpi/commands/` |
+| V5 command polling, handlers, and dispatch | `src/commands/v5_commands.cpp` and `include/vexpi/commands/v5_commands.hpp` |
 | A standalone demo or diagnostic | `apps/` (camera demos go in `apps/vision/`) |
 | Tests | `tests/<component>/` |
 | Sources and libraries to build | `CMakeLists.txt` |
