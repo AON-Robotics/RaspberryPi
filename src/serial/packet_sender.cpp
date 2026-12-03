@@ -1,7 +1,5 @@
 #include "vexpi/serial/packet_sender.hpp"
-#include "vexpi/protocol/vex_packet.hpp"
 
-#include <chrono>
 #include <cstdio>
 #include <utility>
 
@@ -23,71 +21,56 @@ bool PacketSender::connectIfNeeded()
         disconnect();
         return false;
     }
+    ++connection_;
     std::fprintf(stderr, "V5 User Port connected on %s\n", device_.c_str());
     return true;
 }
 
-bool PacketSender::send(const std::string &packet)
+bool PacketSender::send(std::string_view packet)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!connectIfNeeded())
-        return false;
-    if (link_.write(packet))
+    return connectIfNeeded() && write(packet, SerialLink::kWriteTimeout);
+}
+
+bool PacketSender::write(std::string_view packet, std::chrono::milliseconds timeout)
+{
+    if (link_.write(packet, timeout))
         return true;
 
     disconnect();
     return false;
 }
 
-void PacketSender::pollCommands()
+std::optional<PacketSender::ReceivedBytes> PacketSender::tryRead(char *buffer, std::size_t capacity)
 {
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
     if (!lock || !connectIfNeeded())
-        return;
+        return std::nullopt;
 
-    constexpr std::size_t maxLineLength = 64;
-    char bytes[256];
-    const auto count = link_.read(bytes, sizeof(bytes));
+    const auto count = link_.read(buffer, capacity);
+    if (count > 0)
+        return ReceivedBytes{static_cast<std::size_t>(count), connection_};
     if (count < 0)
-    {
         disconnect();
-        return;
-    }
+    return std::nullopt;
+}
 
-    std::string replies;
-    for (ssize_t i = 0; i < count; ++i)
-    {
-        const char byte = bytes[i];
-        if (byte == '\n')
-        {
-            if (!discardingLine_)
-                replies += packet::commandReply(commandLine_);
-            commandLine_.clear();
-            discardingLine_ = false;
-        }
-        else if (!discardingLine_)
-        {
-            if (commandLine_.size() == maxLineLength)
-            {
-                commandLine_.clear();
-                discardingLine_ = true;
-            }
-            else
-                commandLine_ += byte;
-        }
-    }
+PacketSender::WriteResult PacketSender::trySend(std::string_view packet, std::uint64_t connection)
+{
+    std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+    if (!lock)
+        return WriteResult::busy;
+    if (!link_.isOpen() || connection != connection_)
+        return WriteResult::dropped;
 
-    // Limit the time an ACK batch can hold up sensor writes on a stalled port.
-    if (!replies.empty() && !link_.write(replies, std::chrono::milliseconds(2)))
-        disconnect();
+    // Limit the time a reply can hold up sensor writes on a stalled port.
+    return write(packet, std::chrono::milliseconds(2)) ? WriteResult::sent : WriteResult::dropped;
 }
 
 void PacketSender::disconnect()
 {
     std::fprintf(stderr, "%s\n", link_.lastError().c_str());
     link_.close();
-    commandLine_.clear();
-    discardingLine_ = false;
     nextOpen_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
 }
 

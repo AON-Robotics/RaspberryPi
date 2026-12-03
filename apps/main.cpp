@@ -3,6 +3,7 @@
 
 #include "robot_config.hpp"
 
+#include "vexpi/commands/command_poller.hpp"
 #include "vexpi/otos/otos_stream.hpp"
 #include "vexpi/serial/packet_sender.hpp"
 #include "vexpi/serial/serial_link.hpp"
@@ -62,6 +63,19 @@ int main(int argc, char **argv)
     vexpi::PacketSender packets(port);
     vexpi::OtosConfig otosConfig = vexpi::robot::otosConfig();
     otosConfig.debugPackets = debugPackets;
+
+    // Keep handling V5 commands during OTOS startup and after an OTOS fault.
+    vexpi::CommandPoller commands(packets);
+    std::atomic<bool> commandsRunning{true};
+    std::thread commandWorker([&]
+    {
+        while (commandsRunning.load())
+        {
+            commands.poll();
+            std::this_thread::sleep_for(vexpi::CommandPoller::kPollInterval);
+        }
+    });
+
     bool calibrationAttempted = false;
     bool streamStarted = false;
     while (!stopRequested && !calibrationAttempted)
@@ -105,6 +119,8 @@ int main(int argc, char **argv)
         while (!stopRequested)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+    commandsRunning = false;
+    commandWorker.join();
     std::fprintf(stderr, "VEX coprocessor stopped\n");
     return 0;
 }

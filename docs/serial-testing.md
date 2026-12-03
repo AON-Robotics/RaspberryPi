@@ -6,14 +6,15 @@ On the Raspberry Pi, from the repository root, run the following commands.
 The tests use pseudo-terminals and can run with both the OTOS and Brain unplugged.
 
 ```sh
-cmake -S . -B build
-cmake --build build -j"$(nproc)"
+cmake -S . -B build -DBUILD_TESTING=ON &&
+cmake --build build -j"$(nproc)" &&
 ctest --test-dir build --output-on-failure
 ```
 
-Expect `packet_format`, `serial_recovery`, and `serial_commands` to pass. The
-command test covers split and batched lines, invalid input, overflow recovery,
-concurrent pose and ACK writes, and reconnecting after a partial command.
+Expect `packet_format`, `serial_recovery`, `serial_commands`, and `otos_driver`
+to pass. The serial tests cover handler registration, split and batched lines,
+invalid input, overflow recovery, concurrent pose and ACK writes, and discarding
+partial commands and stale replies on reconnect.
 
 ## Connect the Brain and run the diagnostic
 
@@ -31,7 +32,7 @@ concurrent pose and ACK writes, and reconnecting after a partial command.
    ```
 
    The diagnostic logs `V5 User Port connected` on the Pi. It acknowledges
-   PING with the OTOS unplugged.
+   PING with the OTOS unplugged and prints each sent ACK under `Sent to Brain`.
 3. On the Brain, run a separate bench test program in its own slot. With
    PROS, disable COBS using `pros::c::serctl(SERCTL_DISABLE_COBS, nullptr)`,
    send the command bytes through `stdout` and flush, and read the Pi's bytes

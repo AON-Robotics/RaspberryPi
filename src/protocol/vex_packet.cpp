@@ -1,9 +1,7 @@
 #include "vexpi/protocol/vex_packet.hpp"
 #include "vexpi/units.hpp"
 
-#include <charconv>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 
 namespace vexpi::packet
@@ -37,27 +35,6 @@ std::string noTarget() { return "N,0\n"; }
 std::string distanceOffset(int distance, int offset)
 {
     return std::to_string(distance) + "," + std::to_string(offset) + "\n";
-}
-
-std::string commandReply(std::string_view line)
-{
-    if (line.substr(0, 2) != "C,")
-        return {};
-    const auto separator = line.find(',', 2);
-    if (separator == std::string_view::npos)
-        return {};
-
-    const auto command = line.substr(2, separator - 2);
-    const auto id = line.substr(separator + 1);
-    std::uint32_t requestId = 0;
-    const auto end = id.data() + id.size();
-    const auto result = std::from_chars(id.data(), end, requestId);
-    if (result.ec != std::errc{} || result.ptr != end)
-        return {};
-
-    if (command == "PING")
-        return "A," + std::string(id) + ",OK\n";
-    return {};
 }
 
 } // namespace vexpi::packet

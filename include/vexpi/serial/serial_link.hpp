@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 
 namespace vexpi
@@ -18,15 +19,13 @@ class SerialLink
 {
   public:
     static constexpr const char *kDefaultDevice = "/dev/ttyACM1";
+    static constexpr auto kWriteTimeout = std::chrono::milliseconds(100);
 
     SerialLink() = default;
     ~SerialLink();
 
-    // Move-only: the file descriptor has a single owner.
     SerialLink(const SerialLink &) = delete;
     SerialLink &operator=(const SerialLink &) = delete;
-    SerialLink(SerialLink &&other) noexcept;
-    SerialLink &operator=(SerialLink &&other) noexcept;
 
     // Opens and configures the port. Returns false and sets lastError() on
     // failure; a failed open leaves the object closed but usable.
@@ -34,7 +33,6 @@ class SerialLink
     void close();
 
     bool isOpen() const { return fd_ >= 0; }
-    const std::string &device() const { return device_; }
     const std::string &lastError() const { return lastError_; }
 
     // Returns bytes read, zero when idle, or -1 on an error or disconnect.
@@ -42,14 +40,12 @@ class SerialLink
 
     // Writes the payload verbatim. Returns false on a write error or if the
     // port is closed, so callers can keep running headless without a brain.
-    bool write(const std::string &payload,
-               std::chrono::milliseconds timeout = std::chrono::milliseconds(100));
+    bool write(std::string_view payload, std::chrono::milliseconds timeout = kWriteTimeout);
 
   private:
     bool configure();
 
     int fd_ = -1;
-    std::string device_;
     std::string lastError_;
 };
 

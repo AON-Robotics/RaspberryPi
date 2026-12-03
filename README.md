@@ -36,6 +36,7 @@ For boot on/off controls and updating code, see [deployment.md](docs/deployment.
 | Camera processing | `src/vision/` and `include/vexpi/vision/` |
 | Shared V5 serial communication | `src/serial/` and `include/vexpi/serial/` |
 | Packet formats | `src/protocol/` and `include/vexpi/protocol/` |
+| V5 command handlers and dispatch | `src/commands/` and `include/vexpi/commands/` |
 | A standalone demo or diagnostic | `apps/` (camera demos go in `apps/vision/`) |
 | Tests | `tests/<component>/` |
 | Sources and libraries to build | `CMakeLists.txt` |
@@ -63,6 +64,7 @@ runtime stays stopped until all steps succeed. No service reinstall is needed
 for normal C++ changes.
 
 OTOS sends `O,<x inches>,<y inches>,<heading degrees>` packets. Packet formats
-and V5 receiver guidance are in [serial-protocol.md](docs/serial-protocol.md).
+and guidance on the V5 receiver and adding commands are in
+[serial-protocol.md](docs/serial-protocol.md).
 For automated checks and a sensor-free test on the physical Brain, see the
 [USB serial testing guide](docs/serial-testing.md).

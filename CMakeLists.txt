@@ -22,13 +22,16 @@ endif()
 option(VEXPI_BUILD_VISION "Build the OAK-D Lite vision library and apps" OFF)
 
 # ---------------------------------------------------------------------------
-# vexpi_core -- no camera dependencies: serial I/O, packet format, OTOS
+# vexpi_core -- no camera dependencies: serial I/O, commands, packet formats, OTOS
 # ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 
 add_library(vexpi_core
     src/serial/serial_link.cpp
     src/serial/packet_sender.cpp
+    src/commands/command_dispatcher.cpp
+    src/commands/command_poller.cpp
+    src/protocol/command_packet.cpp
     src/protocol/vex_packet.cpp
     src/otos/otos.cpp
     src/otos/otos_stream.cpp)
@@ -85,7 +88,10 @@ if(BUILD_TESTING)
     add_executable(vexpi_serial_test tests/serial/recovery_test.cpp)
     target_link_libraries(vexpi_serial_test PRIVATE vexpi_core)
     add_test(NAME serial_recovery COMMAND vexpi_serial_test)
-    set_tests_properties(serial_recovery PROPERTIES TIMEOUT 10)
+    add_executable(vexpi_serial_commands_test tests/serial/commands_test.cpp)
+    target_link_libraries(vexpi_serial_commands_test PRIVATE vexpi_core)
+    add_test(NAME serial_commands COMMAND vexpi_serial_commands_test)
+    set_tests_properties(serial_recovery serial_commands PROPERTIES TIMEOUT 10)
     add_executable(vexpi_otos_test tests/otos/otos_test.cpp
         src/otos/otos.cpp src/otos/otos_stream.cpp)
     target_link_libraries(vexpi_otos_test PRIVATE vexpi_core)

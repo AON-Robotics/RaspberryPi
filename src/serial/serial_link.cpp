@@ -7,36 +7,15 @@
 #include <poll.h>
 #include <termios.h>
 #include <unistd.h>
-#include <utility>
 
 namespace vexpi
 {
 
 SerialLink::~SerialLink() { close(); }
 
-SerialLink::SerialLink(SerialLink &&other) noexcept
-    : fd_(other.fd_), device_(std::move(other.device_)), lastError_(std::move(other.lastError_))
-{
-    other.fd_ = -1;
-}
-
-SerialLink &SerialLink::operator=(SerialLink &&other) noexcept
-{
-    if (this != &other)
-    {
-        close();
-        fd_ = other.fd_;
-        device_ = std::move(other.device_);
-        lastError_ = std::move(other.lastError_);
-        other.fd_ = -1;
-    }
-    return *this;
-}
-
 bool SerialLink::open(const std::string &device)
 {
     close();
-    device_ = device;
 
     fd_ = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd_ < 0)
@@ -122,7 +101,7 @@ ssize_t SerialLink::read(char *buffer, std::size_t capacity)
     return -1;
 }
 
-bool SerialLink::write(const std::string &payload, std::chrono::milliseconds timeout)
+bool SerialLink::write(std::string_view payload, std::chrono::milliseconds timeout)
 {
     if (fd_ < 0)
         return false;
