@@ -3,11 +3,13 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <fcntl.h>
 #include <future>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
@@ -16,6 +18,8 @@
 namespace
 {
 using namespace std::chrono_literals;
+
+std::size_t ackPrefixSize = 0;
 
 void check(bool ok, const char *message)
 {
@@ -99,7 +103,102 @@ std::string receiveUntil(vexpi::CommandPoller &commands, const UserPort &port, s
     } while (std::chrono::steady_clock::now() < deadline);
     return output;
 }
+
+std::uint64_t probeConnection(vexpi::PacketSender &sender, const UserPort &port)
+{
+    port.send("?");
+    const auto deadline = std::chrono::steady_clock::now() + 500ms;
+    do
+    {
+        char bytes[64];
+        const auto received = sender.tryRead(bytes, sizeof(bytes));
+        if (received)
+        {
+            check(received->size == 1 && bytes[0] == '?', "read only the connection probe");
+            return received->connection;
+        }
+        std::this_thread::sleep_for(1ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    throw std::runtime_error("no response to connection probe");
+}
+
+void testAckBackpressure()
+{
+    UserPort port;
+    port.plug();
+    vexpi::PacketSender sender(port.path);
+    vexpi::CommandPoller commands(sender);
+    commands.poll();
+    const auto connection = probeConnection(sender, port);
+    const int slave = ::open(port.path.c_str(), O_RDWR | O_NOCTTY);
+    check(slave >= 0, "open PTY for output flow control");
+
+    const std::string pose = "O,1.000,2.000,3.000\n";
+    check(::tcflow(slave, TCOOFF) == 0, "pause all ACK output");
+    port.send("C,PING,50\n");
+    pollFor(commands, 20ms);
+    check(port.receive().empty(), "zero-byte ACK timeout leaves the peer output empty");
+    check(::tcflow(slave, TCOON) == 0, "resume output after ACK timeout");
+    check(sender.send(pose), "send a pose immediately after a zero-byte ACK timeout");
+    check(receiveUntil(commands, port, pose.size()) == pose, "receive a clean pose on the open connection");
+    check(probeConnection(sender, port) == connection, "zero-byte ACK timeout preserves the connection");
+
+    ackPrefixSize = 4;
+    port.send("C,PING,51\n");
+    pollFor(commands, 20ms);
+    check(ackPrefixSize == 0 && port.receive() == "A,51", "write only the ACK prefix before the timeout");
+    port.send("C,PING,52\n");
+    pollFor(commands, 20ms);
+    check(port.receive().empty(), "another zero-byte timeout preserves the unfinished line");
+    check(::tcflow(slave, TCOON) == 0, "resume output after partial ACK");
+    check(sender.send(pose), "send a pose after partial ACK");
+    check(receiveUntil(commands, port, pose.size() + 1) == "\n" + pose,
+          "terminate the ACK prefix before the pose without replaying discarded ACKs");
+
+    ackPrefixSize = 4;
+    port.send("C,PING,53\n");
+    pollFor(commands, 20ms);
+    check(ackPrefixSize == 0 && port.receive() == "A,53", "write a second partial ACK");
+    check(::tcflow(slave, TCOON) == 0, "resume before the next ACK");
+    port.send("C,PING,54\n");
+    check(receiveUntil(commands, port, 9) == "\nA,54,OK\n", "terminate the ACK prefix before a later ACK");
+    check(probeConnection(sender, port) == connection, "partial ACK recovery preserves the connection");
+
+    // Leave a partial write and request in progress when the peer disconnects.
+    ackPrefixSize = 4;
+    port.send("C,PING,55\nC,PING,");
+    pollFor(commands, 20ms);
+    check(ackPrefixSize == 0 && port.receive() == "A,55", "create an unfinished ACK before unplugging");
+    ::close(slave);
+    port.unplug();
+    check(sender.trySend("A,56,OK\n", connection) == vexpi::PacketSender::WriteResult::dropped,
+          "drop an ACK on actual I/O failure");
+    port.plug();
+    // Leave the sender untouched through the backoff. The next pose must open the replacement.
+    std::this_thread::sleep_for(1100ms);
+    check(sender.send(pose), "reconnect after the failed ACK write");
+    check(receiveUntil(commands, port, pose.size()) == pose, "start the new connection with a clean pose");
+    port.send("57\nC,PING,58\n");
+    check(receiveUntil(commands, port, 8) == "A,58,OK\n", "discard partial input from the old connection");
+    check(probeConnection(sender, port) != connection, "a real disconnect opens a new connection");
+}
 } // namespace
+
+extern "C" ssize_t __real_write(int fd, const void *data, size_t size);
+
+extern "C" ssize_t __wrap_write(int fd, const void *data, size_t size)
+{
+    const std::string_view bytes(static_cast<const char *>(data), size);
+    if (ackPrefixSize == 0 || bytes.substr(0, 2) != "A,")
+        return __real_write(fd, data, size);
+
+    const auto prefix = std::exchange(ackPrefixSize, 0);
+    check(prefix < size, "inject a partial ACK write");
+    const auto count = __real_write(fd, data, prefix);
+    check(count == static_cast<ssize_t>(prefix), "send the ACK prefix to the PTY");
+    check(::tcflow(fd, TCOOFF) == 0, "block output after the ACK prefix");
+    return count;
+}
 
 int main()
 {
@@ -200,4 +299,6 @@ int main()
     check(receiveUntil(commands, port, 8) == "A,13,OK\n", "clear partial command across reconnect");
     check(sender.send(pose), "send pose after reconnect");
     check(receiveUntil(commands, port, pose.size()) == pose, "receive pose after reconnect");
+
+    testAckBackpressure();
 }

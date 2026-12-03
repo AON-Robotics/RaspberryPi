@@ -35,7 +35,7 @@ class PacketSender
 
   private:
     bool connectIfNeeded();
-    bool write(std::string_view packet, std::chrono::milliseconds timeout);
+    SerialLink::WriteStatus write(std::string_view packet, std::chrono::milliseconds timeout);
     void disconnect();
 
     const std::string device_;
@@ -43,6 +43,7 @@ class PacketSender
     std::mutex mutex_;
     std::chrono::steady_clock::time_point nextOpen_{};
     std::uint64_t connection_ = 0;
+    bool needsNewline_ = false;
 };
 
 } // namespace vexpi

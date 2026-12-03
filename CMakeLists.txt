@@ -88,8 +88,10 @@ if(BUILD_TESTING)
     add_executable(vexpi_serial_test tests/serial/recovery_test.cpp)
     target_link_libraries(vexpi_serial_test PRIVATE vexpi_core)
     add_test(NAME serial_recovery COMMAND vexpi_serial_test)
-    add_executable(vexpi_serial_commands_test tests/serial/commands_test.cpp)
+    add_executable(vexpi_serial_commands_test tests/serial/commands_test.cpp src/serial/serial_link.cpp)
     target_link_libraries(vexpi_serial_commands_test PRIVATE vexpi_core)
+    # Wrap the serial write syscall to force short ACK writes on the pseudo-terminal.
+    target_link_options(vexpi_serial_commands_test PRIVATE "LINKER:--wrap=write")
     add_test(NAME serial_commands COMMAND vexpi_serial_commands_test)
     set_tests_properties(serial_recovery serial_commands PROPERTIES TIMEOUT 10)
     add_executable(vexpi_otos_test tests/otos/otos_test.cpp

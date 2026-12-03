@@ -31,6 +31,7 @@ class CommandPoller
     std::string line_;
     bool discardingLine_ = false;
     std::string replies_;
+    std::chrono::steady_clock::time_point replyDeadline_{};
 };
 
 } // namespace vexpi

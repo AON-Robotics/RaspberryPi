@@ -101,50 +101,61 @@ ssize_t SerialLink::read(char *buffer, std::size_t capacity)
     return -1;
 }
 
-bool SerialLink::write(std::string_view payload, std::chrono::milliseconds timeout)
+SerialLink::WriteResult SerialLink::write(std::string_view payload, std::chrono::milliseconds timeout)
 {
     if (fd_ < 0)
-        return false;
+    {
+        lastError_ = "serial port is closed";
+        return {WriteStatus::ioError, 0};
+    }
 
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    size_t sent = 0;
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + timeout;
+    std::size_t sent = 0;
+    bool blocked = false;
     while (sent < payload.size())
     {
-        const auto remaining = deadline - std::chrono::steady_clock::now();
-        if (remaining <= std::chrono::steady_clock::duration::zero())
+        const auto remaining = deadline - Clock::now();
+        const bool expired = remaining <= Clock::duration::zero();
+        if (blocked || expired)
         {
-            lastError_ = "serial write timed out";
-            return false;
-        }
-        const ssize_t written = ::write(fd_, payload.data() + sent, payload.size() - sent);
-        if (written < 0 && errno == EINTR)
-            continue;
-        if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-        {
+            // Check for a hangup even if the write budget has already expired.
             pollfd pending{fd_, POLLOUT, 0};
-            const auto wait = std::chrono::ceil<std::chrono::milliseconds>(remaining);
+            const auto wait = expired ? std::chrono::milliseconds::zero()
+                                      : std::chrono::ceil<std::chrono::milliseconds>(remaining);
             const int ready = ::poll(&pending, 1, static_cast<int>(wait.count()));
             if (ready < 0 && errno != EINTR)
             {
                 lastError_ = std::string("serial poll failed: ") + std::strerror(errno);
-                return false;
+                return {WriteStatus::ioError, sent};
             }
             if (ready > 0 && (pending.revents & (POLLERR | POLLHUP | POLLNVAL)))
             {
                 lastError_ = "serial device disconnected";
-                return false;
+                return {WriteStatus::ioError, sent};
             }
+            if (ready == 0 || expired)
+            {
+                lastError_ = "serial write timed out";
+                return {sent == 0 ? WriteStatus::timedOut : WriteStatus::partial, sent};
+            }
+            blocked = ready < 0 || !(pending.revents & POLLOUT);
             continue;
         }
-        if (written <= 0)
+
+        const ssize_t written = ::write(fd_, payload.data() + sent, payload.size() - sent);
+        if (written > 0)
+            sent += static_cast<std::size_t>(written);
+        else if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            blocked = true;
+        else if (written == 0 || errno != EINTR)
         {
             lastError_ = std::string("serial write failed: ") +
                          (written < 0 ? std::strerror(errno) : "zero-byte write");
-            return false;
+            return {WriteStatus::ioError, sent};
         }
-        sent += static_cast<size_t>(written);
     }
-    return true;
+    return {WriteStatus::complete, sent};
 }
 
 } // namespace vexpi

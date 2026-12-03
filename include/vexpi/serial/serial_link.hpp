@@ -38,9 +38,16 @@ class SerialLink
     // Returns bytes read, zero when idle, or -1 on an error or disconnect.
     ssize_t read(char *buffer, std::size_t capacity);
 
-    // Writes the payload verbatim. Returns false on a write error or if the
-    // port is closed, so callers can keep running headless without a brain.
-    bool write(std::string_view payload, std::chrono::milliseconds timeout = kWriteTimeout);
+    enum class WriteStatus { complete, timedOut, partial, ioError };
+
+    struct WriteResult
+    {
+        WriteStatus status;
+        std::size_t bytesWritten;
+    };
+
+    // A timeout with no progress is retryable. An I/O error can occur after progress.
+    WriteResult write(std::string_view payload, std::chrono::milliseconds timeout = kWriteTimeout);
 
   private:
     bool configure();

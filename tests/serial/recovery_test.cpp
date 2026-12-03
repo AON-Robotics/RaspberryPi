@@ -39,9 +39,12 @@ int main()
     vexpi::SerialLink stalled;
     check(stalled.open(path));
     const auto start = std::chrono::steady_clock::now();
-    check(!stalled.write(std::string(1024 * 1024, 'x')));
+    const auto partial = stalled.write(std::string(1024 * 1024, 'x'));
+    check(partial.status == vexpi::SerialLink::WriteStatus::partial && partial.bytesWritten > 0);
     check(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
     ::close(master);
+    const auto hangup = stalled.write("A,1,OK\n", std::chrono::milliseconds::zero());
+    check(hangup.status == vexpi::SerialLink::WriteStatus::ioError && hangup.bytesWritten == 0);
     check(!sender.send("O,1,2,3\n"));
     ::unlink(path.c_str());
 

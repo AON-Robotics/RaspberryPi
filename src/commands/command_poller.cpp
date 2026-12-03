@@ -10,6 +10,10 @@ CommandPoller::CommandPoller(PacketSender &packets, CommandDispatcher dispatcher
 
 std::string CommandPoller::poll()
 {
+    using Clock = std::chrono::steady_clock;
+    if (!replies_.empty() && Clock::now() >= replyDeadline_)
+        replies_.clear();
+
     if (replies_.empty())
     {
         char bytes[256];
@@ -24,6 +28,7 @@ std::string CommandPoller::poll()
             discardingLine_ = false;
         }
         collectReplies(std::string_view(bytes, received->size));
+        replyDeadline_ = Clock::now() + std::chrono::milliseconds(20);
     }
 
     if (replies_.empty())
