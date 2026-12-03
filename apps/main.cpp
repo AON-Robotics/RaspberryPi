@@ -14,7 +14,9 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -65,7 +67,10 @@ int main(int argc, char **argv)
     otosConfig.debugPackets = debugPackets;
 
     // Keep handling V5 commands during OTOS startup and after an OTOS fault.
-    vexpi::CommandPoller commands(packets);
+    std::shared_ptr<vexpi::OtosStream> otos;
+    vexpi::CommandDispatcher dispatcher;
+    vexpi::registerOtosCommands(dispatcher, [&otos] { return std::atomic_load(&otos); });
+    vexpi::CommandPoller commands(packets, std::move(dispatcher));
     std::atomic<bool> commandsRunning{true};
     std::thread commandWorker([&]
     {
@@ -80,27 +85,31 @@ int main(int argc, char **argv)
     bool streamStarted = false;
     while (!stopRequested && !calibrationAttempted)
     {
+        std::shared_ptr<vexpi::OtosStream> candidate;
         try
         {
             // Reopen the bus on every attempt, including when it appeared late.
-            vexpi::OtosStream otos(bus, packets, otosConfig);
-            if (otos.initialize() && otos.configure() && !stopRequested)
+            candidate = std::make_shared<vexpi::OtosStream>(bus, packets, otosConfig);
+            std::atomic_store(&otos, candidate);
+            if (candidate->initialize() && candidate->configure() && !stopRequested)
             {
                 calibrationAttempted = true;
-                if (otos.calibrateImu() && !stopRequested && otos.resetTracking() &&
-                    !stopRequested && otos.start())
+                if (candidate->calibrateImu() && !stopRequested && candidate->resetTracking() &&
+                    !stopRequested && candidate->start())
                 {
                     streamStarted = true;
                     std::fprintf(stderr, "OTOS stream started\n");
-                    while (!stopRequested && !otos.failed())
+                    while (!stopRequested && !candidate->failed())
                         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                    otos.stop();
+                    candidate->stop();
                 }
             }
         }
         catch (const std::exception &e)
         {
             std::fprintf(stderr, "OTOS startup/worker error: %s\n", e.what());
+            if (!candidate)
+                std::atomic_store(&otos, candidate);
         }
         if (!stopRequested && !calibrationAttempted)
         {
