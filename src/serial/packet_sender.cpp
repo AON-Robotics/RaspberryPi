@@ -71,6 +71,17 @@ std::optional<PacketSender::ReceivedBytes> PacketSender::tryRead(char *buffer, s
     return std::nullopt;
 }
 
+bool PacketSender::isConnectionOpen(std::uint64_t connection)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!link_.isOpen() || connection != connection_)
+        return false;
+    if (link_.read(nullptr, 0) == 0)
+        return true;
+    disconnect();
+    return false;
+}
+
 PacketSender::WriteResult PacketSender::trySend(std::string_view packet, std::uint64_t connection)
 {
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);

@@ -89,6 +89,10 @@ class Otos
 
     bool resetTracking();
 
+    // Writable tracking pose on the verified SparkFun firmware 1.0 register map.
+    static bool isPositionRepresentable(const Pose &p);
+    bool setPosition(const Pose &p);
+
     // Correction factor for distance drift; measure over a long straight push.
     bool setLinearScalar(float scalar);
 

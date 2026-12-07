@@ -83,6 +83,27 @@ bool Otos::calibrateImu(uint8_t numSamples)
 
 bool Otos::resetTracking() { return writeReg(kRegReset, 0x01); }
 
+bool Otos::isPositionRepresentable(const Pose &p)
+{
+    // The upper bound is exclusive. packPose truncates toward zero.
+    const auto fits = [](float value, float scale)
+    {
+        const float raw = value / scale;
+        return raw >= std::numeric_limits<int16_t>::min() &&
+               raw < std::numeric_limits<int16_t>::max() + 1;
+    };
+    return fits(p.x, kInt16ToMeter) && fits(p.y, kInt16ToMeter) && fits(p.h, kInt16ToRad);
+}
+
+bool Otos::setPosition(const Pose &p)
+{
+    if (!isPositionRepresentable(p))
+        return false;
+    uint8_t raw[6];
+    packPose(raw, p);
+    return writeRegs(kRegPosXL, raw, sizeof(raw));
+}
+
 bool Otos::setLinearScalar(float scalar)
 {
     if (!std::isfinite(scalar) || scalar < kMinScalar || scalar > kMaxScalar)
