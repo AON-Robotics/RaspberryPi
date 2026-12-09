@@ -33,7 +33,8 @@ add_library(vexpi_core
     src/protocol/command_packet.cpp
     src/protocol/vex_packet.cpp
     src/otos/otos.cpp
-    src/otos/otos_stream.cpp)
+    src/otos/otos_stream.cpp
+    src/mock/mock_sensor.cpp)
 
 target_include_directories(vexpi_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -101,4 +102,9 @@ if(BUILD_TESTING)
     target_link_options(vexpi_otos_test PRIVATE "LINKER:--wrap=ioctl")
     add_test(NAME otos_driver COMMAND vexpi_otos_test)
     set_tests_properties(otos_driver PROPERTIES TIMEOUT 15)
+    add_executable(vexpi_mock_test tests/mock/mock_test.cpp)
+    target_link_libraries(vexpi_mock_test PRIVATE vexpi_core)
+    add_test(NAME mock_sensor COMMAND vexpi_mock_test)
+
+
 endif()

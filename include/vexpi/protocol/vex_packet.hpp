@@ -24,4 +24,7 @@ std::string noTarget();
 // depth-center demo and any brain program still parsing two bare numbers.
 std::string distanceOffset(int distance, int offset);
 
+std::string mockDistance(int cm);
+
+
 } // namespace vexpi::packet

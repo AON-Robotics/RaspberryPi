@@ -8,6 +8,10 @@
 #include "vexpi/serial/packet_sender.hpp"
 #include "vexpi/serial/serial_link.hpp"
 
+#include "vexpi/mock/mock_sensor.hpp"
+#include "vexpi/protocol/vex_packet.hpp"
+
+
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -81,6 +85,21 @@ int main(int argc, char **argv)
         }
     });
 
+    std::atomic<bool> mockRunning{true};
+    std::thread mockWorker([&] {
+        vexpi::MockSensor sensor;
+        while (mockRunning.load()){
+            const auto payload = vexpi::packet::mockDistance(sensor.readCm());
+            if (!payload.empty()){
+                packets.send(payload);
+                std::fputs (payload.c_str(), stdout); 
+        }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+
+
+    });
+
     bool calibrationAttempted = false;
     bool streamStarted = false;
     while (!stopRequested && !calibrationAttempted)
@@ -130,6 +149,9 @@ int main(int argc, char **argv)
     }
     commandsRunning = false;
     commandWorker.join();
+    mockRunning = false;
+    mockWorker.join();
+
     std::fprintf(stderr, "VEX coprocessor stopped\n");
     return 0;
 }

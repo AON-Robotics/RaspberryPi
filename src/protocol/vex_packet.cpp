@@ -37,4 +37,13 @@ std::string distanceOffset(int distance, int offset)
     return std::to_string(distance) + "," + std::to_string(offset) + "\n";
 }
 
+
+std::string mockDistance(int cm)
+{
+    if (cm < 10 || cm > 19 ) return{};
+    return "M," + std::to_string(cm) + "\n";
+}
+
+
+
 } // namespace vexpi::packet
