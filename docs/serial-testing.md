@@ -14,7 +14,8 @@ ctest --test-dir build --output-on-failure
 Expect `packet_format`, `serial_recovery`, `serial_commands`, and `otos_driver`
 to pass. The serial tests cover handler registration, split and batched lines,
 invalid input, overflow recovery, concurrent pose and ACK writes, and discarding
-partial commands and stale replies on reconnect.
+partial commands and stale replies on reconnect. The OTOS suite also checks
+command replies, write ordering, and disconnects around I²C writes.
 
 ## Connect the Brain and run the diagnostic
 
@@ -69,3 +70,28 @@ To verify with real OTOS data, stop the diagnostic and start
 calibration. Send a PING during startup and another after pose packets begin.
 Both should be acknowledged, and the Brain should continue receiving
 `O,<x>,<y>,<heading>\n` packets while the sensor is healthy.
+
+## Check OTOS commands on the bench
+
+Stop the diagnostic and service, then run `./build/vexpi --debug /dev/ttyACM1 /dev/i2c-1`
+with the confirmed device paths. Disable the drivetrain and keep the robot flat
+and still during calibration. Send the LF-terminated frames from the Brain test
+program and record receive lines in order.
+
+| Send from the Brain | Verify |
+| --- | --- |
+| `C,GET_STATUS,100\n` | On healthy firmware 1.0, expect `A,100,OK,OTOS,1,HEALTHY,1,COMPLETE,ACTIVE,1\n`. |
+| `C,RESET_TRACKING,101\n` from a nonzero pose | Expect `A,101,OK\n`, then a pose near zero. Check ACK ordering and confirm calibration does not restart. |
+| `C,SET_POSE,102,12,-5,90\n` | Expect `A,102,OK\n`, then a pose near `O,12.000,-5.000,90.000\n`. Move the robot and verify tracking continues from there. Firmware without verified support returns `UNSUPPORTED`. |
+| `C,SET_POSE,0102,0,0,0\n` after request 102 succeeds, then `C,SET_POSE,103,12,nan,90\n` | Expect `DUPLICATE_REQUEST` and `INVALID_ARGUMENTS`, with no pose jump. |
+
+Disconnect USB just after sending a mutation. After reconnect, clear any partial
+receive line and send a fresh PING and GET_STATUS. Check for their replies and
+verify the interrupted request is neither acknowledged nor replayed. An I²C
+write already underway can finish, so inspect fresh odometry before issuing
+another mutation.
+
+Restart with OTOS unplugged. GET_STATUS should report unavailable, a mutation
+should return `OTOS_UNAVAILABLE`, and PING should still succeed. With a healthy
+stream, power-cycle OTOS and check that streaming halts on a lost tracking
+reference without recalibrating. [Full wire contract and error codes](serial-protocol.md)

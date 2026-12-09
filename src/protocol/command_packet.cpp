@@ -34,18 +34,45 @@ std::optional<CommandRequest> parseCommand(std::string_view line)
     if (result.ec != std::errc{} || result.ptr != end)
         return std::nullopt;
 
-    CommandRequest request{name, id, std::nullopt};
+    CommandRequest request{name, id, value, std::nullopt};
     if (idEnd != std::string_view::npos)
         request.arguments = line.substr(idEnd + 1);
     return request;
 }
 
-std::string commandAck(const CommandRequest &request)
+std::string commandAck(std::string_view id, std::string_view fields)
 {
     std::string ack = "A,";
-    ack += request.requestId;
-    ack += ",OK\n";
+    ack += id;
+    ack += ",OK";
+    if (!fields.empty())
+    {
+        ack += ',';
+        ack += fields;
+    }
+    ack += '\n';
     return ack;
+}
+
+std::string commandError(std::string_view id, CommandError error)
+{
+    const char *code = "";
+    switch (error)
+    {
+    case CommandError::invalidArguments: code = "INVALID_ARGUMENTS"; break;
+    case CommandError::unavailable: code = "OTOS_UNAVAILABLE"; break;
+    case CommandError::unhealthy: code = "OTOS_UNHEALTHY"; break;
+    case CommandError::unsupported: code = "UNSUPPORTED"; break;
+    case CommandError::busy: code = "BUSY"; break;
+    case CommandError::duplicateRequest: code = "DUPLICATE_REQUEST"; break;
+    case CommandError::hardwareFailure: code = "HARDWARE_FAILURE"; break;
+    }
+    std::string reply = "A,";
+    reply += id;
+    reply += ",ERR,";
+    reply += code;
+    reply += '\n';
+    return reply;
 }
 
 } // namespace vexpi::packet

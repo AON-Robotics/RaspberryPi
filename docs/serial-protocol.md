@@ -14,7 +14,12 @@ programs use the same packet builders and run separately.
 | Sender | Packet | Meaning |
 | --- | --- | --- |
 | V5 | `C,PING,<id>\n` | Request an acknowledgment. |
-| `vexpi`, `vexpi_serial_diag` | `A,<id>,OK\n` | Acknowledge PING and echo its request ID. |
+| V5 | `C,RESET_TRACKING,<id>\n` | Reset OTOS position and heading to the origin. |
+| V5 | `C,SET_POSE,<id>,<x>,<y>,<heading>\n` | Set the OTOS tracking pose. |
+| V5 | `C,GET_STATUS,<id>\n` | Read the current OTOS status snapshot. |
+| `vexpi`, `vexpi_serial_diag` | `A,<id>,OK\n` | Successful PING or completed OTOS mutation. The diagnostic supports PING. |
+| `vexpi` | `A,<id>,ERR,<code>\n` | OTOS command failed or was rejected. |
+| `vexpi` | `A,<id>,OK,OTOS,<available>,<health>,<initialized>,<calibration>,<streaming>,<set_pose_supported>\n` | GET_STATUS result. |
 | `vexpi` | `O,<x>,<y>,<heading>\n` | OTOS pose: inches forward, inches right, degrees clockwise. Values have three decimal places. |
 | `red_tracker` | `R,<inches>\n` | A red target is being tracked at the given integer distance. |
 | `red_tracker` | `N,0\n` | No usable target this frame. |
@@ -33,11 +38,61 @@ when the sensor is unavailable. The request ID is an unsigned 32-bit decimal
 integer (0 through 4294967295) written with ASCII digits. The Pi echoes the
 digits as sent, including any leading zeros.
 
-Use a single LF byte as the terminator. The Pi ignores malformed and unsupported
-commands. If a command line exceeds 64 bytes before its LF, the Pi drops the
-line through the next LF and resumes parsing. Partial lines and unsent ACKs
-cannot carry over to a reopened connection. The Pi retries opening the
-configured port once per second.
+Use a single LF byte as the terminator. The Pi ignores malformed command
+envelopes, unknown command names and PING with arguments. For a recognized OTOS
+command with a valid envelope, invalid arguments get an error response. If a
+line exceeds 64 bytes before its LF, the Pi drops it through the next LF and
+resumes parsing. Partial lines and unsent replies are discarded on reconnect.
+The Pi retries opening the configured port once per second.
+
+`RESET_TRACKING` and `GET_STATUS` take zero arguments. A tracking reset
+preserves IMU calibration. `SET_POSE` takes exactly three decimal numbers
+with the same axes and units as the `O` packet. Decimal points and scientific
+notation are accepted. Use a minus sign for negatives and omit whitespace and
+leading plus signs. X and Y are in `[-393.700, 393.700)` inches and heading is
+in `[-180, 180]` degrees. The endpoints `-180` and `180` represent the same
+heading and are encoded as `180` on the wire. The sensor quantizes the values
+to about 0.012 inches and 0.0055 degrees. SET_POSE is enabled for the verified
+SparkFun OTOS firmware 1.0. It sets the tracking origin using a burst write
+to the six position registers. [SparkFun OTOS register map](https://github.com/sparkfun/SparkFun_Optical_Tracking_Odometry_Sensor/blob/main/Firmware/OTOS_Register_Map.pdf)
+
+| Error code | Meaning |
+| --- | --- |
+| `INVALID_ARGUMENTS` | Wrong argument count, invalid decimal number, nonfinite value, or out-of-range pose. |
+| `OTOS_UNAVAILABLE` | OTOS is absent, starting, stopped, or currently unreachable over I²C. |
+| `OTOS_UNHEALTHY` | OTOS reported a warning, fatal fault, lost tracking reference, or invalid measurement, or its worker halted. |
+| `UNSUPPORTED` | SET_POSE has no verified support on the detected firmware. |
+| `BUSY` | An OTOS mutation is already queued or executing. |
+| `DUPLICATE_REQUEST` | This mutation ID is at or below the last accepted mutation ID on this connection. The original operation may still be in progress. |
+| `HARDWARE_FAILURE` | The sensor write did not report a complete I²C transfer. The resulting pose may be uncertain. |
+
+The status fields follow `A,<id>,OK,OTOS` in the order below. GET_STATUS
+also succeeds when OTOS is unavailable. It reads a snapshot without waiting
+for I²C.
+
+| Field | Values |
+| --- | --- |
+| `available` | `1` if the OTOS was detected and the latest observation indicates a reachable sensor, otherwise `0`. |
+| `health` | `UNKNOWN`, `HEALTHY`, `WARNING`, `FATAL`, `I2C_FAILURE`, `REFERENCE_LOST`, or `INVALID_MEASUREMENT`. |
+| `initialized` | `1` if device identification and the startup self-test succeeded, otherwise `0`. |
+| `calibration` | Last startup calibration state, one of `NOT_STARTED`, `IN_PROGRESS`, `COMPLETE`, or `FAILED`. |
+| `streaming` | `STOPPED` without a running worker, `WAITING` for the first sample, `ACTIVE` for healthy sampling, `PAUSED` during a mutation or degraded reads, or `HALTED` after a terminal fault. This field describes the sensor worker. |
+| `set_pose_supported` | `1` if startup verified firmware 1.0, otherwise `0`. Mutations still require a healthy stream. |
+
+For example, a healthy OTOS with verified SET_POSE support replies
+`A,42,OK,OTOS,1,HEALTHY,1,COMPLETE,ACTIVE,1\n` to `C,GET_STATUS,42\n`.
+
+Use increasing numeric IDs for mutations, as Override already does for its
+command requests. A queued ID is consumed even if its hardware operation fails
+or the serial peer leaves. A new USB connection starts a new ID lifecycle.
+Send one mutation at a time and wait for its completion. The worker checks health
+and the originating connection before accessing the sensor. The successful
+reply follows the sensor write, and subsequent pose packets use newly sampled
+coordinates. The Pi abandons queued work if it detects that the originating
+connection closed. An in-flight I²C write can still complete, with its reply
+discarded on disconnect. On a timeout or reconnect, inspect GET_STATUS and fresh
+odometry before deciding whether to issue a new mutation. Never automatically
+resend a mutation.
 
 ## Adding a command
 
@@ -53,29 +108,24 @@ in `protocol/command_packet`.
    text to a handler. Names begin with an uppercase ASCII letter and use
    uppercase ASCII letters, digits, or underscores. Each handler validates its
    own argument fields. PING rejects any argument field, including an empty one.
-2. Implement a handler that returns `CommandResult` and register it on a
-   `CommandDispatcher` before moving the dispatcher into `CommandPoller`. Put
-   runtime-specific registration in `apps/main.cpp`. The default dispatcher
-   supplies PING for the production runtime and the standalone diagnostic.
-   Registration rejects duplicate names. Request fields borrow the current line;
-   copy any values a worker needs after the handler returns.
-3. Return promptly on the polling thread. For a future sensor command, call a
-   narrow thread-safe interface that reads a worker's status snapshot or submits
-   validated work to a bounded queue the worker owns. Keep I²C access, tracking
-   changes, and calibration on the worker's side of that interface. Apply the
-   sensor lifecycle rules there, including operator intervention after a terminal
-   OTOS fault.
-4. Decide what the response means for that command. Currently `ok` emits
-   `A,<id>,OK\n`; invalid arguments and unsupported commands are silent. Define
-   any future acceptance, completion, or error response in the protocol and
-   update the Brain receiver before exposing it. Cover argument validation and
-   response behavior in the serial tests.
+2. Register the handler on a `CommandDispatcher` before moving it into
+   `CommandPoller`. The default dispatcher supplies PING for the production
+   runtime and the standalone diagnostic. The production app registers the OTOS
+   handlers. A reply handler can format an immediate response or defer the reply
+   to the worker using the originating connection. Registration rejects duplicate
+   names. Request fields borrow the current line. Copy fields the worker needs.
+3. Return promptly on the polling thread. Read a worker's status snapshot or
+   submit validated work to its bounded queue. Keep I²C on the worker thread.
+   Document what completion means and cover it in the serial tests.
 
 ## Receiver behavior
 
 Accumulate bytes until a newline, then parse one complete line. A serial read
 may contain part of a line or multiple lines. Check the leading tag and the
-expected number of fields before using the values. A V5 program sending commands
-should match `A` packets by request ID and continue reading `O` packets. Treat
-an old pose as stale when no fresh `O` packet arrives. AON Override currently
-uses a 300 ms timeout. The optional camera packets are ignored by that receiver.
+expected number of fields before using the values. Match `A` packets by request
+ID and continue reading `O` packets. On a successful mutation ACK, drop any
+previously cached OTOS pose and use the next `O` packet as the new frame.
+Override's current command encoder and acknowledgment parser support PING with
+a 250 ms command timeout. To use these commands in Override, extend the encoder
+and accept the status and error frames above alongside the existing ACK.
+Keep the 300 ms pose staleness check for odometry. [Override coprocessor protocol](https://github.com/AON-Robotics/Override/blob/5b3cd7dfad40edb970e05ceba93fe22169127ecb/src/aon/coprocessor/protocol.cpp)
