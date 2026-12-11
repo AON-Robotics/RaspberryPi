@@ -2,11 +2,12 @@
 
 #include "vexpi/otos/otos_stream.hpp"
 
-// Robot-specific OTOS measurements belong here, outside the sensor driver.
-// Edit these values after measuring the installed sensor on your robot.
+#include <array>
+
 namespace vexpi::robot
 {
 
+// Edit these values after measuring the installed OTOS on your robot.
 inline OtosConfig otosConfig()
 {
     OtosConfig config;
@@ -17,5 +18,16 @@ inline OtosConfig otosConfig()
     config.angularScalar = 1.0f;
     return config;
 }
+
+struct TflunaDevice
+{
+    const char *id;
+    const char *device;
+};
+
+// Add another entry only after verifying its separate UART on the robot.
+inline constexpr std::array kTflunaDevices{
+    TflunaDevice{"tfluna-1", "/dev/ttyAMA0"},
+};
 
 } // namespace vexpi::robot

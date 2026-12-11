@@ -22,7 +22,7 @@ endif()
 option(VEXPI_BUILD_VISION "Build the OAK-D Lite vision library and apps" OFF)
 
 # ---------------------------------------------------------------------------
-# vexpi_core -- no camera dependencies: serial I/O, commands, packet formats, OTOS
+# vexpi_core -- serial I/O, commands, packet formats, OTOS and TF-Luna
 # ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 
@@ -33,7 +33,8 @@ add_library(vexpi_core
     src/protocol/command_packet.cpp
     src/protocol/vex_packet.cpp
     src/otos/otos.cpp
-    src/otos/otos_stream.cpp)
+    src/otos/otos_stream.cpp
+    src/tfluna/tfluna.cpp)
 
 target_include_directories(vexpi_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -70,6 +71,9 @@ target_link_libraries(vexpi PRIVATE vexpi_core)
 add_executable(vexpi_serial_diag apps/serial_diag.cpp)
 target_link_libraries(vexpi_serial_diag PRIVATE vexpi_core)
 
+add_executable(vexpi_tfluna_diag apps/tfluna_diag.cpp)
+target_link_libraries(vexpi_tfluna_diag PRIVATE vexpi_core)
+
 if(VEXPI_BUILD_VISION)
     add_executable(red_tracker apps/vision/red_tracker.cpp)
     target_link_libraries(red_tracker PRIVATE vexpi_vision)
@@ -101,4 +105,8 @@ if(BUILD_TESTING)
     target_link_options(vexpi_otos_test PRIVATE "LINKER:--wrap=ioctl")
     add_test(NAME otos_driver COMMAND vexpi_otos_test)
     set_tests_properties(otos_driver PROPERTIES TIMEOUT 15)
+    add_executable(vexpi_tfluna_test tests/tfluna/tfluna_test.cpp)
+    target_link_libraries(vexpi_tfluna_test PRIVATE vexpi_core)
+    add_test(NAME tfluna_driver COMMAND vexpi_tfluna_test)
+    set_tests_properties(tfluna_driver PROPERTIES TIMEOUT 10)
 endif()

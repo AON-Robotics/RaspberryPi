@@ -32,7 +32,7 @@ For boot on/off controls and updating code, see [deployment.md](docs/deployment.
 | --- | --- |
 | A sensor or other component | Implementation in `src/<component>/`, headers in `include/vexpi/<component>/` |
 | Startup and shutdown for a component that runs on the robot | `apps/main.cpp` |
-| Robot OTOS offsets and scalars | `apps/robot_config.hpp` |
+| Robot OTOS offsets and scalars, TF-Luna UARTs | `apps/robot_config.hpp` |
 | Camera processing | `src/vision/` and `include/vexpi/vision/` |
 | Shared V5 serial communication | `src/serial/` and `include/vexpi/serial/` |
 | Packet formats | `src/protocol/` and `include/vexpi/protocol/` |
@@ -68,3 +68,31 @@ and guidance on the V5 receiver and adding commands are in
 [serial-protocol.md](docs/serial-protocol.md).
 For automated checks and a sensor-free test on the physical Brain, see the
 [USB serial testing guide](docs/serial-testing.md).
+
+## Check the first TF-Luna
+
+Open the RaspberryPi checkout, then build and run the diagnostic.
+
+```bash
+cd /home/aonpi/RaspberryPi
+cmake -S . -B build-tfluna -DBUILD_TESTING=ON
+cmake --build build-tfluna --target vexpi_tfluna_diag
+./build-tfluna/vexpi_tfluna_diag tfluna-1 /dev/ttyAMA0
+```
+
+Use the diagnostic while no TF-Luna worker is using that UART. Place a flat,
+matte target 50, 100, and 200 cm from the sensor face. At each position, compare
+the tape measurement with the reported `distance_cm` while `status=valid`.
+The diagnostic reports five times per second and includes signal strength and
+sample age. It reports `waiting` while the UART is open and awaiting its first
+checksum-valid frame, and `unavailable` if the UART cannot be opened or drops out.
+It marks measurements outside 20–800 cm, below 100 signal strength, or above
+32768 signal strength as `invalid` and shows their raw values.
+A reading becomes `stale` after 250 ms without a checksum-valid frame, at which
+point the diagnostic drops the distance and strength fields. Press Ctrl-C to stop.
+
+To start the first TF-Luna alongside OTOS and the V5 command loop, use
+`vexpi --tfluna tfluna-1`. The runtime starts TF-Luna workers only for IDs
+explicitly selected with `--tfluna`. Add a second entry in `apps/robot_config.hpp`
+once its UART and separate physical pins have been verified, then select its ID
+with another `--tfluna` flag.
