@@ -291,8 +291,7 @@ void OtosStream::run()
             const bool sent = packets_.send(packet);
             if (config_.debugPackets)
             {
-                std::fputs(sent ? "SENT " : "UNSENT ", stdout);
-                std::fputs(packet.c_str(), stdout);
+                std::printf("%s %s", sent ? "SENT" : "UNSENT", packet.c_str());
                 std::fflush(stdout);
             }
         }

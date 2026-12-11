@@ -82,15 +82,16 @@ bool PacketSender::isConnectionOpen(std::uint64_t connection)
     return false;
 }
 
-PacketSender::WriteResult PacketSender::trySend(std::string_view packet, std::uint64_t connection)
+PacketSender::WriteResult PacketSender::trySend(std::string_view packet, std::optional<std::uint64_t> connection)
 {
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
     if (!lock)
         return WriteResult::busy;
-    if (!link_.isOpen() || connection != connection_)
+    const bool ready = connection ? link_.isOpen() && *connection == connection_ : connectIfNeeded();
+    if (!ready)
         return WriteResult::dropped;
 
-    // Limit the time a reply can hold up sensor writes on a stalled port.
+    // Bound the time a reply or telemetry write can hold the shared link.
     const auto status = write(packet, std::chrono::milliseconds(2));
     if (status == SerialLink::WriteStatus::complete)
         return WriteResult::sent;

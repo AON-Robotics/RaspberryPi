@@ -1,4 +1,6 @@
-#include "vexpi/tfluna/tfluna.hpp"
+#include "vexpi/commands/v5_commands.hpp"
+#include "vexpi/protocol/vex_packet.hpp"
+#include "vexpi/tfluna/tfluna_stream.hpp"
 
 #include <algorithm>
 #include <array>
@@ -58,6 +60,16 @@ class Pty
     {
         std::uint8_t byte;
         check(::read(master_, &byte, 1) == -1 && errno == EAGAIN, "TF-Luna sent or echoed UART bytes");
+    }
+
+    std::string receive() const
+    {
+        char bytes[512];
+        const auto count = ::read(master_, bytes, sizeof(bytes));
+        if (count > 0)
+            return {bytes, static_cast<std::size_t>(count)};
+        check(count == 0 || errno == EAGAIN || errno == EIO, "read PTY output");
+        return {};
     }
 
     std::string path;
@@ -241,10 +253,68 @@ void testIndependentDevices()
     secondPty.send(makeFrame(250, 2300));
     awaitMeasurement(second, 250, 2300);
 }
+
+void testBrainStream()
+{
+    Pty brain;
+    Pty sensor;
+    Pty secondSensor;
+    vexpi::PacketSender packets(brain.path);
+    vexpi::CommandPoller commands(packets);
+    vexpi::TflunaStream stream("tfluna-1", sensor.path, packets);
+    vexpi::TflunaStream secondStream("tfluna-2", secondSensor.path, packets);
+
+    std::string transcript;
+    const auto waitForPacket = [&](const char *packet)
+    {
+        const auto deadline = Sensor::Clock::now() + 1500ms;
+        while (Sensor::Clock::now() < deadline)
+        {
+            commands.poll();
+            transcript += brain.receive();
+            const auto position = transcript.find(packet);
+            if (position == 0 || (position != std::string::npos && transcript[position - 1] == '\n'))
+                return;
+            std::this_thread::sleep_for(vexpi::CommandPoller::kPollInterval);
+        }
+        throw std::runtime_error(std::string("missing Brain packet: ") + packet + "received:\n" + transcript);
+    };
+
+    waitForPacket("D,tfluna-1,0,WAITING\n");
+    waitForPacket("D,tfluna-2,0,WAITING\n");
+    sensor.send(makeFrame(125, 570));
+    const char *validPacket = "D,tfluna-1,125,VALID\n";
+    waitForPacket(validPacket);
+    secondSensor.send(makeFrame(220, 1250));
+    waitForPacket("D,tfluna-2,220,VALID\n");
+
+    // PING and OTOS traffic share the same USB line while TF-Luna goes stale.
+    constexpr std::uint8_t ping[] = "C,PING,42\n";
+    brain.send(ping, sizeof(ping) - 1);
+    const auto pose = vexpi::packet::otosPose({});
+    check(packets.send(pose), "send OTOS pose alongside TF-Luna");
+    waitForPacket("A,42,OK\n");
+    waitForPacket(pose.c_str());
+    waitForPacket("D,tfluna-1,0,STALE\n");
+    const auto validPosition = transcript.find(validPacket);
+    check(transcript.find(validPacket, validPosition + 1) == std::string::npos,
+          "the same TF-Luna sample was transmitted more than once");
+
+    sensor.send(makeFrame(160, 99));
+    waitForPacket("D,tfluna-1,0,INVALID\n");
+    sensor.send(makeFrame(160, 650));
+    waitForPacket("D,tfluna-1,160,VALID\n");
+    transcript.clear();
+    sensor.disconnect();
+    waitForPacket("D,tfluna-1,0,UNAVAILABLE\n");
+    secondSensor.send(makeFrame(230, 1200));
+    waitForPacket("D,tfluna-2,230,VALID\n");
+}
 } // namespace
 
 int main()
 {
     testFrames();
     testIndependentDevices();
+    testBrainStream();
 }

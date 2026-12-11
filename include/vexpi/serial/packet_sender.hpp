@@ -32,8 +32,9 @@ class PacketSender
     std::optional<ReceivedBytes> tryRead(char *buffer, std::size_t capacity);
     // Check for a serial hangup without consuming input or reopening the port.
     bool isConnectionOpen(std::uint64_t connection);
-    // Write on the connection that received the request. Retry only when busy.
-    WriteResult trySend(std::string_view packet, std::uint64_t connection);
+    // Bounded best-effort write. Pass the originating connection for replies.
+    // A packet without a connection can use any current or newly opened link.
+    WriteResult trySend(std::string_view packet, std::optional<std::uint64_t> connection = std::nullopt);
 
   private:
     bool connectIfNeeded();

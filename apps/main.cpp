@@ -7,7 +7,7 @@
 #include "vexpi/otos/otos_stream.hpp"
 #include "vexpi/serial/packet_sender.hpp"
 #include "vexpi/serial/serial_link.hpp"
-#include "vexpi/tfluna/tfluna.hpp"
+#include "vexpi/tfluna/tfluna_stream.hpp"
 
 #include <array>
 #include <atomic>
@@ -28,7 +28,7 @@ void onSignal(int) { stopRequested = 1; }
 void printUsage(const char *program, FILE *out)
 {
     std::fprintf(out, "Usage: %s [--debug] [--tfluna ID]... [serial-device] [i2c-bus]\n", program);
-    std::fprintf(out, "  --debug  Print each OTOS packet and whether the serial write succeeded\n");
+    std::fprintf(out, "  --debug  Print sensor packets and whether the serial write succeeded\n");
     std::fprintf(out, "  --tfluna ID  Start the configured TF-Luna worker for ID\n");
 }
 } // namespace
@@ -99,7 +99,7 @@ int main(int argc, char **argv)
         }
     });
 
-    std::array<std::unique_ptr<vexpi::Tfluna>, tflunaEnabled.size()> tflunaWorkers;
+    std::array<std::unique_ptr<vexpi::TflunaStream>, tflunaEnabled.size()> tflunaWorkers;
     for (std::size_t i = 0; i < tflunaWorkers.size(); ++i)
     {
         if (!tflunaEnabled[i])
@@ -107,9 +107,7 @@ int main(int argc, char **argv)
         const auto &config = vexpi::robot::kTflunaDevices[i];
         try
         {
-            auto worker = std::make_unique<vexpi::Tfluna>(config.id, config.device);
-            worker->start();
-            tflunaWorkers[i] = std::move(worker);
+            tflunaWorkers[i] = std::make_unique<vexpi::TflunaStream>(config.id, config.device, packets, debugPackets);
             std::fprintf(stderr, "TF-Luna %s worker started for %s\n", config.id, config.device);
         }
         catch (const std::exception &e)

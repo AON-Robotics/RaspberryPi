@@ -75,24 +75,35 @@ Open the RaspberryPi checkout, then build and run the diagnostic.
 
 ```bash
 cd /home/aonpi/RaspberryPi
-cmake -S . -B build-tfluna -DBUILD_TESTING=ON
-cmake --build build-tfluna --target vexpi_tfluna_diag
-./build-tfluna/vexpi_tfluna_diag tfluna-1 /dev/ttyAMA0
+cmake -S . -B build
+cmake --build build --target luna-test
+./build/luna-test --debug
 ```
 
+The diagnostic defaults to `tfluna-1` on `/dev/ttyAMA0`. To select a different
+sensor, use `./build/luna-test --debug <sensor-id> <uart-device>`.
 Use the diagnostic while no TF-Luna worker is using that UART. Place a flat,
 matte target 50, 100, and 200 cm from the sensor face. At each position, compare
 the tape measurement with the reported `distance_cm` while `status=valid`.
-The diagnostic reports five times per second and includes signal strength and
-sample age. It reports `waiting` while the UART is open and awaiting its first
+The diagnostic reports five times per second. `--debug` includes sample age and
+UART errors. It reports `waiting` while the UART is open and awaiting its first
 checksum-valid frame, and `unavailable` if the UART cannot be opened or drops out.
 It marks measurements outside 20–800 cm, below 100 signal strength, or above
 32768 signal strength as `invalid` and shows their raw values.
 A reading becomes `stale` after 250 ms without a checksum-valid frame, at which
 point the diagnostic drops the distance and strength fields. Press Ctrl-C to stop.
 
-To start the first TF-Luna alongside OTOS and the V5 command loop, use
-`vexpi --tfluna tfluna-1`. The runtime starts TF-Luna workers only for IDs
-explicitly selected with `--tfluna`. Add a second entry in `apps/robot_config.hpp`
-once its UART and separate physical pins have been verified, then select its ID
-with another `--tfluna` flag.
+To send the first TF-Luna's distance to the Brain alongside OTOS, run from the
+checkout with the service inactive and the diagnostic closed.
+
+```bash
+cmake -S . -B build-tfluna
+cmake --build build-tfluna --target vexpi
+./build-tfluna/vexpi --debug --tfluna tfluna-1 /dev/ttyACM1
+```
+
+Debug output marks each packet `SENT` or `UNSENT`.
+TF-Luna uses the `D` packet on the shared [USB serial link](docs/serial-protocol.md#packets).
+The runtime starts TF-Luna workers for the IDs selected with `--tfluna`.
+Add a second entry in `apps/robot_config.hpp` once its UART and separate physical
+pins have been verified, then select its ID with another `--tfluna` flag.

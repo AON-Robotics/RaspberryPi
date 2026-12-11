@@ -34,7 +34,8 @@ add_library(vexpi_core
     src/protocol/vex_packet.cpp
     src/otos/otos.cpp
     src/otos/otos_stream.cpp
-    src/tfluna/tfluna.cpp)
+    src/tfluna/tfluna.cpp
+    src/tfluna/tfluna_stream.cpp)
 
 target_include_directories(vexpi_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -71,8 +72,8 @@ target_link_libraries(vexpi PRIVATE vexpi_core)
 add_executable(vexpi_serial_diag apps/serial_diag.cpp)
 target_link_libraries(vexpi_serial_diag PRIVATE vexpi_core)
 
-add_executable(vexpi_tfluna_diag apps/tfluna_diag.cpp)
-target_link_libraries(vexpi_tfluna_diag PRIVATE vexpi_core)
+add_executable(luna-test apps/tfluna_diag.cpp)
+target_link_libraries(luna-test PRIVATE vexpi_core)
 
 if(VEXPI_BUILD_VISION)
     add_executable(red_tracker apps/vision/red_tracker.cpp)
