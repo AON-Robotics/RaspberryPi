@@ -1,11 +1,13 @@
 #pragma once
 
 #include "vexpi/otos/otos.hpp"
+#include "vexpi/tfluna/tfluna.hpp"
 
 #include <string>
+#include <string_view>
 
 // Builders for the newline-delimited ASCII packets sent to the V5 brain.
-// See README.md for the wire format used by the Pi applications.
+// See docs/serial-protocol.md for the wire format used by the Pi applications.
 namespace vexpi::packet
 {
 
@@ -13,6 +15,10 @@ namespace vexpi::packet
 // convention and format "O,<x inches>,<y inches>,<heading degrees>\n".
 // Returns an empty string for a non-finite pose or formatting failure.
 std::string otosPose(const Otos::Pose &pose);
+
+// "D,<id>,<distance cm>,<status>\n" -- TF-Luna distance, zero unless valid.
+// Returns an empty string for an invalid sensor ID or incomplete reading.
+std::string tflunaDistance(std::string_view id, const Tfluna::Reading &reading);
 
 // "R,<inches>\n" -- a red target is being tracked at <inches>.
 std::string redTarget(int distanceInches);

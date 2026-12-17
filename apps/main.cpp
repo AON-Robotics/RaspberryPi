@@ -1,5 +1,5 @@
 // Raspberry Pi entry point: configure and start sensor workers here.
-// Usage: vexpi [--debug] [serial-device] [i2c-bus]
+// Usage: vexpi [--debug] [--tfluna ID]... [serial-device] [i2c-bus]
 
 #include "robot_config.hpp"
 
@@ -7,7 +7,9 @@
 #include "vexpi/otos/otos_stream.hpp"
 #include "vexpi/serial/packet_sender.hpp"
 #include "vexpi/serial/serial_link.hpp"
+#include "vexpi/tfluna/tfluna_stream.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -25,8 +27,9 @@ void onSignal(int) { stopRequested = 1; }
 
 void printUsage(const char *program, FILE *out)
 {
-    std::fprintf(out, "Usage: %s [--debug] [serial-device] [i2c-bus]\n", program);
-    std::fprintf(out, "  --debug  Print each OTOS packet and whether the serial write succeeded\n");
+    std::fprintf(out, "Usage: %s [--debug] [--tfluna ID]... [serial-device] [i2c-bus]\n", program);
+    std::fprintf(out, "  --debug  Print sensor packets and whether the serial write succeeded\n");
+    std::fprintf(out, "  --tfluna ID  Select a configured TF-Luna for manual testing (default: all configured)\n");
 }
 } // namespace
 
@@ -35,11 +38,28 @@ int main(int argc, char **argv)
     const char *port = vexpi::SerialLink::kDefaultDevice;
     const char *bus = vexpi::Otos::kDefaultBus;
     bool debugPackets = false;
+    bool tflunaSubsetSelected = false;
+    std::array<bool, vexpi::robot::kTflunaDevices.size()> tflunaEnabled{};
     int devices = 0;
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--debug") == 0)
             debugPackets = true;
+        else if (std::strcmp(argv[i], "--tfluna") == 0 && i + 1 < argc)
+        {
+            const char *id = argv[++i];
+            std::size_t sensor = 0;
+            while (sensor < tflunaEnabled.size() &&
+                   std::strcmp(id, vexpi::robot::kTflunaDevices[sensor].id) != 0)
+                ++sensor;
+            if (sensor == tflunaEnabled.size())
+            {
+                std::fprintf(stderr, "Unknown TF-Luna ID: %s\n", id);
+                return 2;
+            }
+            tflunaEnabled[sensor] = true;
+            tflunaSubsetSelected = true;
+        }
         else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0)
         {
             printUsage(argv[0], stdout);
@@ -55,6 +75,8 @@ int main(int argc, char **argv)
         else
             bus = argv[i];
     }
+    if (!tflunaSubsetSelected)
+        tflunaEnabled.fill(true);
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
@@ -80,6 +102,23 @@ int main(int argc, char **argv)
             std::this_thread::sleep_for(vexpi::CommandPoller::kPollInterval);
         }
     });
+
+    std::array<std::unique_ptr<vexpi::TflunaStream>, tflunaEnabled.size()> tflunaWorkers;
+    for (std::size_t i = 0; i < tflunaWorkers.size(); ++i)
+    {
+        if (!tflunaEnabled[i])
+            continue;
+        const auto &config = vexpi::robot::kTflunaDevices[i];
+        try
+        {
+            tflunaWorkers[i] = std::make_unique<vexpi::TflunaStream>(config.id, config.device, packets, debugPackets);
+            std::fprintf(stderr, "TF-Luna %s worker started for %s\n", config.id, config.device);
+        }
+        catch (const std::exception &e)
+        {
+            std::fprintf(stderr, "TF-Luna %s worker startup failed: %s\n", config.id, e.what());
+        }
+    }
 
     bool calibrationAttempted = false;
     bool streamStarted = false;
@@ -130,6 +169,8 @@ int main(int argc, char **argv)
     }
     commandsRunning = false;
     commandWorker.join();
+    for (auto &worker : tflunaWorkers)
+        worker.reset();
     std::fprintf(stderr, "VEX coprocessor stopped\n");
     return 0;
 }

@@ -6,8 +6,9 @@ The default device is `/dev/ttyACM1`. Confirm the interface using the
 [USB serial testing guide](serial-testing.md).
 
 Run one Pi program on the User Port at a time. The main `vexpi` program sends
-pose packets and acknowledges commands on one connection. The optional vision
-programs use the same packet builders and run separately.
+OTOS poses and enabled TF-Luna readings, and acknowledges commands on one
+connection. The optional vision programs use the same packet builders and run
+separately.
 
 ## Packets
 
@@ -21,6 +22,7 @@ programs use the same packet builders and run separately.
 | `vexpi` | `A,<id>,ERR,<code>\n` | OTOS command failed or was rejected. |
 | `vexpi` | `A,<id>,OK,OTOS,<available>,<health>,<initialized>,<calibration>,<streaming>,<set_pose_supported>\n` | GET_STATUS result. |
 | `vexpi` | `O,<x>,<y>,<heading>\n` | OTOS pose: inches forward, inches right, degrees clockwise. Values have three decimal places. |
+| `vexpi` | `D,<sensor_id>,<distance_cm>,<status>\n` | TF-Luna measurement for one enabled sensor. |
 | `red_tracker` | `R,<inches>\n` | A red target is being tracked at the given integer distance. |
 | `red_tracker` | `N,0\n` | No usable target this frame. |
 | `depth_center_demo` | `<centimetres>,<offset>\n` | Legacy untagged center distance. The offset is currently zero. |
@@ -30,6 +32,16 @@ right, and a heading of -90 degrees. OTOS warnings pause pose packets until
 readings recover. After an I²C outage, packets resume only if the tracking
 reference is verified. Fatal sensor faults and lost references require an
 operator restart as described in [deployment.md](deployment.md).
+
+`D,tfluna-1,125,VALID` reports a 125 cm distance. Sensor IDs contain 1 to 32
+ASCII letters, digits, hyphens, or underscores. `WAITING` means the UART is open
+and awaiting its first frame, `INVALID` means the frame carries an unreliable
+measurement, `STALE` means no checksum-valid frame arrived for 250 ms, and
+`UNAVAILABLE` means the UART could not be opened or disconnected. Distance is
+zero in all four states. The Pi sends up to 20 packets per second per enabled
+sensor and sends each valid sample at most once. Busy or stalled USB writes are
+dropped. Receivers should invalidate the cached distance on any non-`VALID`
+status or when no `D` packet has arrived for that sensor for 300 ms.
 
 ## Commands received by the Pi
 

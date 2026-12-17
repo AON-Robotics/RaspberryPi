@@ -32,7 +32,7 @@ For boot on/off controls and updating code, see [deployment.md](docs/deployment.
 | --- | --- |
 | A sensor or other component | Implementation in `src/<component>/`, headers in `include/vexpi/<component>/` |
 | Startup and shutdown for a component that runs on the robot | `apps/main.cpp` |
-| Robot OTOS offsets and scalars | `apps/robot_config.hpp` |
+| Robot OTOS offsets and scalars, TF-Luna UARTs | `apps/robot_config.hpp` |
 | Camera processing | `src/vision/` and `include/vexpi/vision/` |
 | Shared V5 serial communication | `src/serial/` and `include/vexpi/serial/` |
 | Packet formats | `src/protocol/` and `include/vexpi/protocol/` |
@@ -68,3 +68,48 @@ and guidance on the V5 receiver and adding commands are in
 [serial-protocol.md](docs/serial-protocol.md).
 For automated checks and a sensor-free test on the physical Brain, see the
 [USB serial testing guide](docs/serial-testing.md).
+
+## TF-Luna startup and testing
+
+`apps/robot_config.hpp` determines which TF-Lunas start alongside OTOS at boot.
+A normal `vexpi` launch starts every entry in `kTflunaDevices`. The current
+config starts `tfluna-1` on `/dev/ttyAMA0` and `tfluna-2` on `/dev/ttyAMA3`.
+An empty list starts zero TF-Luna workers.
+
+Open the RaspberryPi checkout, then build and run the diagnostic.
+
+```bash
+cd /home/aonpi/RaspberryPi
+cmake -S . -B build
+cmake --build build --target luna-test
+./build/luna-test --debug
+```
+
+The diagnostic defaults to `tfluna-1` on `/dev/ttyAMA0`. To check `tfluna-2`,
+run `./build/luna-test --debug tfluna-2 /dev/ttyAMA3`.
+Use the diagnostic while no TF-Luna worker is using that UART. Place a flat,
+matte target 50, 100, and 200 cm from the sensor face. At each position, compare
+the tape measurement with the reported `distance_cm` while `status=valid`.
+The diagnostic reports five times per second. `--debug` includes sample age and
+UART errors. It reports `waiting` while the UART is open and awaiting its first
+checksum-valid frame, and `unavailable` if the UART cannot be opened or drops out.
+It marks measurements outside 20–800 cm, below 100 signal strength, or above
+32768 signal strength as `invalid` and shows their raw values.
+A reading becomes `stale` after 250 ms without a checksum-valid frame, at which
+point the diagnostic drops the distance and strength fields. Press Ctrl-C to stop.
+
+To send the configured TF-Luna distances to the Brain alongside OTOS, run from the
+checkout with the service inactive and the diagnostic closed.
+
+```bash
+cmake -S . -B build-tfluna
+cmake --build build-tfluna --target vexpi
+./build-tfluna/vexpi --debug /dev/ttyACM1
+```
+
+Debug output marks each packet `SENT` or `UNSENT`.
+TF-Luna uses the `D` packet on the shared [USB serial link](docs/serial-protocol.md#packets).
+Use `--tfluna ID` only to select a subset during manual testing. For example,
+`./build-tfluna/vexpi --debug --tfluna tfluna-1 /dev/ttyACM1` starts just
+`tfluna-1`. Repeat `--tfluna ID` for each sensor you want to run. Unknown IDs
+are rejected.
