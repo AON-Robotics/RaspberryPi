@@ -69,7 +69,12 @@ and guidance on the V5 receiver and adding commands are in
 For automated checks and a sensor-free test on the physical Brain, see the
 [USB serial testing guide](docs/serial-testing.md).
 
-## Check the first TF-Luna
+## TF-Luna startup and testing
+
+`apps/robot_config.hpp` determines which TF-Lunas start alongside OTOS at boot.
+A normal `vexpi` launch starts every entry in `kTflunaDevices`. The current
+config contains `tfluna-1` on `/dev/ttyAMA0`. An empty list starts zero TF-Luna
+workers. Add a second entry after verifying its UART and separate physical pins.
 
 Open the RaspberryPi checkout, then build and run the diagnostic.
 
@@ -93,17 +98,18 @@ It marks measurements outside 20–800 cm, below 100 signal strength, or above
 A reading becomes `stale` after 250 ms without a checksum-valid frame, at which
 point the diagnostic drops the distance and strength fields. Press Ctrl-C to stop.
 
-To send the first TF-Luna's distance to the Brain alongside OTOS, run from the
+To send the configured TF-Luna distances to the Brain alongside OTOS, run from the
 checkout with the service inactive and the diagnostic closed.
 
 ```bash
 cmake -S . -B build-tfluna
 cmake --build build-tfluna --target vexpi
-./build-tfluna/vexpi --debug --tfluna tfluna-1 /dev/ttyACM1
+./build-tfluna/vexpi --debug /dev/ttyACM1
 ```
 
 Debug output marks each packet `SENT` or `UNSENT`.
 TF-Luna uses the `D` packet on the shared [USB serial link](docs/serial-protocol.md#packets).
-The runtime starts TF-Luna workers for the IDs selected with `--tfluna`.
-Add a second entry in `apps/robot_config.hpp` once its UART and separate physical
-pins have been verified, then select its ID with another `--tfluna` flag.
+Use `--tfluna ID` only to select a subset during manual testing. For example,
+`./build-tfluna/vexpi --debug --tfluna tfluna-1 /dev/ttyACM1` starts just
+`tfluna-1`. Repeat `--tfluna ID` for each sensor you want to run. Unknown IDs
+are rejected.

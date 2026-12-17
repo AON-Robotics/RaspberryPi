@@ -29,7 +29,7 @@ void printUsage(const char *program, FILE *out)
 {
     std::fprintf(out, "Usage: %s [--debug] [--tfluna ID]... [serial-device] [i2c-bus]\n", program);
     std::fprintf(out, "  --debug  Print sensor packets and whether the serial write succeeded\n");
-    std::fprintf(out, "  --tfluna ID  Start the configured TF-Luna worker for ID\n");
+    std::fprintf(out, "  --tfluna ID  Select a configured TF-Luna for manual testing (default: all configured)\n");
 }
 } // namespace
 
@@ -38,6 +38,7 @@ int main(int argc, char **argv)
     const char *port = vexpi::SerialLink::kDefaultDevice;
     const char *bus = vexpi::Otos::kDefaultBus;
     bool debugPackets = false;
+    bool tflunaSubsetSelected = false;
     std::array<bool, vexpi::robot::kTflunaDevices.size()> tflunaEnabled{};
     int devices = 0;
     for (int i = 1; i < argc; ++i)
@@ -57,6 +58,7 @@ int main(int argc, char **argv)
                 return 2;
             }
             tflunaEnabled[sensor] = true;
+            tflunaSubsetSelected = true;
         }
         else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0)
         {
@@ -73,6 +75,8 @@ int main(int argc, char **argv)
         else
             bus = argv[i];
     }
+    if (!tflunaSubsetSelected)
+        tflunaEnabled.fill(true);
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
