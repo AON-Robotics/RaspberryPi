@@ -29,6 +29,7 @@ struct TflunaDevice
 // For a robot without TF-Lunas, declare kTflunaDevices as an empty std::array<TflunaDevice, 0>.
 inline constexpr std::array kTflunaDevices{
     TflunaDevice{"tfluna-1", "/dev/ttyAMA0"},
+    TflunaDevice{"tfluna-2", "/dev/ttyAMA3"},
 };
 
 } // namespace vexpi::robot

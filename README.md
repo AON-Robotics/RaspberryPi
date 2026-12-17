@@ -73,8 +73,8 @@ For automated checks and a sensor-free test on the physical Brain, see the
 
 `apps/robot_config.hpp` determines which TF-Lunas start alongside OTOS at boot.
 A normal `vexpi` launch starts every entry in `kTflunaDevices`. The current
-config contains `tfluna-1` on `/dev/ttyAMA0`. An empty list starts zero TF-Luna
-workers. Add a second entry after verifying its UART and separate physical pins.
+config starts `tfluna-1` on `/dev/ttyAMA0` and `tfluna-2` on `/dev/ttyAMA3`.
+An empty list starts zero TF-Luna workers.
 
 Open the RaspberryPi checkout, then build and run the diagnostic.
 
@@ -85,8 +85,8 @@ cmake --build build --target luna-test
 ./build/luna-test --debug
 ```
 
-The diagnostic defaults to `tfluna-1` on `/dev/ttyAMA0`. To select a different
-sensor, use `./build/luna-test --debug <sensor-id> <uart-device>`.
+The diagnostic defaults to `tfluna-1` on `/dev/ttyAMA0`. To check `tfluna-2`,
+run `./build/luna-test --debug tfluna-2 /dev/ttyAMA3`.
 Use the diagnostic while no TF-Luna worker is using that UART. Place a flat,
 matte target 50, 100, and 200 cm from the sensor face. At each position, compare
 the tape measurement with the reported `distance_cm` while `status=valid`.
